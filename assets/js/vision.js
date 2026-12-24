@@ -145,23 +145,87 @@ var BUSHES = (function () {
     return tufts;
   }
 
+  function makeBushGrass(idStr, bx, by, hs, hd) {
+    // 確定性 LCG 預計算 2.5D 直立尖葉草叢（純視覺，不碰 nextRand / Math.random）
+    var seed = 0;
+    for (var k = 0; k < idStr.length; k++) seed = (seed * 131 + idStr.charCodeAt(k) + 17) >>> 0;
+    function rnd() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }
+
+    var ux = LANE.ux, uy = LANE.uy, nx = LANE.nx, ny = LANE.ny;
+    function inCap(ds, dd, pad) {
+      var a = Math.abs(ds), b = Math.abs(dd);
+      var maxD = Math.max(6, hd - pad);
+      if (a > hs - pad || b > maxD) return false;
+      var cs = Math.max(0, a - (hs - hd));
+      return cs * cs + dd * dd <= maxD * maxD;
+    }
+
+    var rootBlobs = [];
+    var blobN = Math.max(10, Math.round(hs / 8));
+    for (var ri = 0; ri < blobN; ri++) {
+      var bs = ((ri / Math.max(1, blobN - 1)) * 2 - 1) * (hs - 14) + (rnd() - 0.5) * 14;
+      var bd = (rnd() * 2 - 1) * (hd * 0.55);
+      if (!inCap(bs, bd, 4)) bd *= 0.45;
+      rootBlobs.push({
+        x: bx + ux * bs + nx * bd,
+        y: by + uy * bs + ny * bd,
+        rx: 20 + rnd() * 14,
+        ry: 9 + rnd() * 6,
+        dark: ri % 2 === 0
+      });
+    }
+
+    var blades = [];
+    var targetN = Math.max(32, Math.round(hs * 0.44));
+    var attempts = 0;
+    while (blades.length < targetN && attempts < targetN * 6) {
+      attempts++;
+      var ds = (rnd() * 2 - 1) * (hs - 5);
+      var dd = (rnd() * 2 - 1) * (hd - 4);
+      if (!inCap(ds, dd, 4)) continue;
+      var wx = bx + ux * ds + nx * dd;
+      var wy = by + uy * ds + ny * dd;
+      // 邊緣草葉向外自然散開彎曲，形成不規則尖刺草冠輪廓
+      var edgeBias = clamp((wx - bx) / Math.max(24, hs), -1, 1);
+      var tierRoll = rnd();
+      var tier = tierRoll < 0.30 ? 0 : (tierRoll < 0.62 ? 1 : (tierRoll < 0.85 ? 2 : 3));
+      blades.push({
+        x: wx,
+        y: wy,
+        h: (tier >= 2 ? 24 : 21) + rnd() * 15,
+        w: (tier >= 2 ? 3.8 : 4.8) + rnd() * 1.8,
+        lean: edgeBias * (6 + rnd() * 8) + (rnd() - 0.5) * 11,
+        curve: (rnd() - 0.5) * 10,
+        phase: rnd() * Math.PI * 2,
+        tier: tier
+      });
+    }
+    // 由後往前（y 遞增）排序，建立正確 2.5D 前後遮擋層次
+    blades.sort(function (a, b) { return a.y - b.y; });
+    return { blades: blades, rootBlobs: rootBlobs };
+  }
+
   var list = [];
   baseDefs.forEach(function (b) {
     var p1 = lanePoint(b.s, b.d);
+    var g1 = makeBushGrass(b.id, p1.x, p1.y, b.hs, b.hd);
     list.push({
       id: b.id, kind: b.kind, s: b.s, d: b.d,
       hs: b.hs, hd: b.hd, rad: b.rad,
       x: p1.x, y: p1.y,
-      tufts: makeTufts(b.id, b.hs, b.hd)
+      tufts: makeTufts(b.id, b.hs, b.hd),
+      blades: g1.blades, rootBlobs: g1.rootBlobs
     });
     var ms = LANE.len - b.s, md = -b.d;
     var p2 = lanePoint(ms, md);
     var mid = mirrorMap[b.id];
+    var g2 = makeBushGrass(mid, p2.x, p2.y, b.hs, b.hd);
     list.push({
       id: mid, kind: b.kind, s: ms, d: md,
       hs: b.hs, hd: b.hd, rad: b.rad,
       x: p2.x, y: p2.y,
-      tufts: makeTufts(mid, b.hs, b.hd)
+      tufts: makeTufts(mid, b.hs, b.hd),
+      blades: g2.blades, rootBlobs: g2.rootBlobs
     });
   });
   return list;
@@ -460,71 +524,85 @@ function drawBushes(c, now, localTeam) {
     }
   }
   var myBrush = myHero ? getBrushAt(myHero.x, myHero.y) : null;
-  var sway = (typeof reducedMotion !== "undefined" && reducedMotion) ? 0 : Math.sin((now || 0) / 760) * 1.6;
+  var tSec = (now || 0) * 0.001;
+  var swayAmp = (typeof reducedMotion !== "undefined" && reducedMotion) ? 0 : 2.8;
+  var isLowFx = (typeof LOW_FX !== "undefined" && LOW_FX);
+  var tierCols = ["#1e5631", "#2d6a3e", "#4c9a49", "#74b856"];
+  var tierAlphas = [0.96, 0.96, 0.94, 0.92];
+  var stride = isLowFx ? 2 : 1;
 
-  BUSHES.forEach(function (b) {
+  for (var bi = 0; bi < BUSHES.length; bi++) {
+    var b = BUSHES[bi];
     var allyIn = (myBrush === b);
+    var blades = b.blades || [];
+    var roots = b.rootBlobs || [];
+
     c.save();
-    c.translate(b.x, b.y);
-    c.rotate(LANE.angle);
-
-    // 地面柔和投影
-    c.fillStyle = "rgba(2, 20, 10, 0.42)";
+    // 1. 底層草根陰影（緊貼地面之深墨綠陰影，營造紮根厚實感）
+    c.globalAlpha = allyIn ? 0.34 : 0.62;
+    c.fillStyle = "#0b1f14";
     c.beginPath();
-    c.roundRect ? c.roundRect(-b.hs + 3, -b.hd + 6, b.hs * 2, b.hd * 2, b.hd)
-                : c.ellipse(3, 6, b.hs, b.hd, 0, 0, Math.PI * 2);
-    c.fill();
-
-    // 清晰戰術區域深外框（一眼區分一般背景裝飾）
-    c.strokeStyle = "rgba(4, 38, 20, 0.95)";
-    c.lineWidth = 5;
-    c.beginPath();
-    c.roundRect ? c.roundRect(-b.hs, -b.hd, b.hs * 2, b.hd * 2, b.hd)
-                : c.ellipse(0, 0, b.hs, b.hd, 0, 0, Math.PI * 2);
-    c.stroke();
-
-    // 高飽和深翠綠底層
-    c.fillStyle = allyIn ? "rgba(13, 92, 51, 0.72)" : "rgba(13, 92, 51, 0.94)";
-    c.beginPath();
-    c.roundRect ? c.roundRect(-b.hs, -b.hd, b.hs * 2, b.hd * 2, b.hd)
-                : c.ellipse(0, 0, b.hs, b.hd, 0, 0, Math.PI * 2);
-    c.fill();
-
-    // 多層亮翠綠葉簇＋葉緣高光
-    for (var i = 0; i < b.tufts.length; i++) {
-      var t = b.tufts[i];
-      var tx = t.ds + (t.tone - 0.5) * sway;
-      var ty = t.dd;
-      c.fillStyle = t.tone < 0.32 ? "#15803d" : (t.tone < 0.68 ? "#16a34a" : "#22c55e");
-      c.globalAlpha = allyIn ? 0.66 : 0.95;
-      c.beginPath();
-      c.arc(tx, ty, t.r * 1.05, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = t.tone > 0.5 ? "#86efac" : "#4ade80";
-      c.globalAlpha = allyIn ? 0.32 : 0.36;
-      c.beginPath();
-      c.arc(tx - t.r * 0.24, ty - t.r * 0.28, t.r * 0.46, 0, Math.PI * 2);
-      c.fill();
+    for (var r0 = 0; r0 < roots.length; r0++) {
+      var rb = roots[r0];
+      if (!rb.dark) continue;
+      c.moveTo(rb.x + rb.rx, rb.y + 4);
+      c.ellipse(rb.x, rb.y + 4, rb.rx, rb.ry, 0, 0, Math.PI * 2);
     }
-
-    c.globalAlpha = 1;
-    // 區域微發光邊界（常態亮綠細邊、友方進草強化發光）
-    c.strokeStyle = allyIn ? "rgba(134, 239, 172, 0.96)" : "rgba(74, 222, 128, 0.56)";
-    c.lineWidth = allyIn ? 2.8 : 1.8;
+    c.fill();
+    c.globalAlpha = allyIn ? 0.38 : 0.66;
+    c.fillStyle = "#122e1d";
     c.beginPath();
-    c.roundRect ? c.roundRect(-b.hs, -b.hd, b.hs * 2, b.hd * 2, b.hd)
-                : c.ellipse(0, 0, b.hs, b.hd, 0, 0, Math.PI * 2);
-    c.stroke();
+    for (var r1 = 0; r1 < roots.length; r1++) {
+      var rb2 = roots[r1];
+      if (rb2.dark) continue;
+      c.moveTo(rb2.x + rb2.rx * 0.9, rb2.y + 2);
+      c.ellipse(rb2.x, rb2.y + 2, rb2.rx * 0.9, rb2.ry * 0.9, 0, 0, Math.PI * 2);
+    }
+    c.fill();
+
+    // 友方進草時柔和邊緣微光提示（取代生硬外框，仍清楚顯示隱身狀態）
     if (allyIn) {
-      c.strokeStyle = "rgba(187, 247, 208, 0.35)";
-      c.lineWidth = 6;
+      c.save();
+      c.translate(b.x, b.y);
+      c.rotate(LANE.angle);
+      c.strokeStyle = "rgba(134, 239, 172, 0.42)";
+      c.lineWidth = 2.6;
+      c.setLineDash([12, 8]);
       c.beginPath();
-      c.roundRect ? c.roundRect(-b.hs + 3, -b.hd + 3, (b.hs - 3) * 2, (b.hd - 3) * 2, Math.max(8, b.hd - 3))
-                  : c.ellipse(0, 0, b.hs - 3, b.hd - 3, 0, 0, Math.PI * 2);
+      if (c.roundRect) c.roundRect(-b.hs + 2, -b.hd + 2, (b.hs - 2) * 2, (b.hd - 2) * 2, Math.max(8, b.hd - 2));
+      else c.ellipse(0, 0, b.hs - 2, b.hd - 2, 0, 0, Math.PI * 2);
       c.stroke();
+      c.setLineDash([]);
+      c.restore();
     }
+
+    // 2 & 3. 中層濃密草體（#1e5631 / #2d6a3e）＋ 頂層受光葉尖（#4c9a49 / #74b856）
+    // 按色階分批單一 path fill()，每叢僅 4 次草葉 fill，兼顧立體層次與 60fps 效能
+    var fadeMul = allyIn ? 0.56 : 1.0;
+    for (var tier = 0; tier < 4; tier++) {
+      c.fillStyle = tierCols[tier];
+      c.globalAlpha = tierAlphas[tier] * fadeMul;
+      c.beginPath();
+      for (var i = 0; i < blades.length; i += stride) {
+        var bl = blades[i];
+        if (bl.tier !== tier) continue;
+        var wind = swayAmp > 0 ? Math.sin(tSec * 2.3 + bl.phase + bl.x * 0.014) * swayAmp : 0;
+        var bx0 = bl.x, by0 = bl.y;
+        var hw = bl.w * 0.5;
+        var tipX = bx0 + bl.lean + wind;
+        var tipY = by0 - bl.h;
+        var midX = bx0 + (bl.lean + wind) * 0.42 + bl.curve * 0.35;
+        var midY = by0 - bl.h * 0.52;
+        c.moveTo(bx0 - hw, by0 + 1);
+        c.quadraticCurveTo(midX - hw * 0.55, midY, tipX, tipY);
+        c.quadraticCurveTo(midX + hw * 0.55, midY, bx0 + hw, by0 + 1);
+        c.closePath();
+      }
+      c.fill();
+    }
+    c.globalAlpha = 1;
     c.restore();
-  });
+  }
 }
 
 var FOG_CANVAS = null;

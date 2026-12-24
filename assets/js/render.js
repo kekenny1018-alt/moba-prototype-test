@@ -812,6 +812,406 @@ function drawMinion(m, now) {
   }
   drawUnitStatus(m, now, m.r + 30);
 }
+
+/* ===== v1.2 任務 5：純視覺死亡特效（小兵掉武器倒地／塔身碎塊掉落／英雄大亂鬥 KO 光柱） ===== */
+var HERO_KO_THEMES = {
+  kong:     { outer: "#ea580c", mid: "#fb923c", glow: "#7c2d12", spark: "#fde047" },
+  peach:    { outer: "#ec4899", mid: "#f9a8d4", glow: "#be185d", spark: "#fef08a" },
+  samus:    { outer: "#0ea5e9", mid: "#fb923c", glow: "#38bdf8", spark: "#bae6fd" },
+  fox:      { outer: "#2563eb", mid: "#38bdf8", glow: "#60a5fa", spark: "#e0f2fe" },
+  sheik:    { outer: "#3b5998", mid: "#cbd5e1", glow: "#6366f1", spark: "#f8fafc" },
+  mage:     { outer: "#3b82f6", mid: "#fbbf24", glow: "#60a5fa", spark: "#fef08a" },
+  tank:     { outer: "#0284c7", mid: "#ea8c2e", glow: "#38bdf8", spark: "#fde68a" },
+  ranged:   { outer: "#06b6d4", mid: "#67e8f9", glow: "#22d3ee", spark: "#fef08a" },
+  melee:    { outer: "#2563eb", mid: "#93c5fd", glow: "#3b82f6", spark: "#ffffff" },
+  assassin: { outer: "#7c3aed", mid: "#f43f5e", glow: "#a855f7", spark: "#fda4af" }
+};
+var DEATH_FX = { minions: [], towers: [], heroes: [], gameRef: null, lastNow: 0, seq: 0 };
+
+function deathFxRand() {
+  DEATH_FX.seq = (Math.imul(DEATH_FX.seq + 1, 1664525) + 1013904223) >>> 0;
+  return DEATH_FX.seq / 4294967296;
+}
+
+function resetDeathFxIfNeeded() {
+  if (DEATH_FX.gameRef !== G) {
+    DEATH_FX.minions = [];
+    DEATH_FX.towers = [];
+    DEATH_FX.heroes = [];
+    DEATH_FX.gameRef = G;
+    DEATH_FX.lastNow = 0;
+  }
+}
+
+function spawnDeathFx(kind, target) {
+  if (!target || typeof G === "undefined" || !G) return;
+  resetDeathFxIfNeeded();
+  if (kind === "minion") {
+    if (DEATH_FX.minions.length >= 36) DEATH_FX.minions.shift();
+    var fallDir = Math.cos(target.facing || 0) >= 0 ? -1 : 1;
+    var r = target.r || (target.type === "siege" ? 26 : 16);
+    var items = [];
+    if (target.type === "caster") {
+      items.push({
+        kind: "staff", x: target.x + fallDir * 4, y: target.y - 4, z: 12,
+        vx: -fallDir * (58 + deathFxRand() * 32), vy: (deathFxRand() - 0.5) * 44, vz: 112,
+        rot: 0.2, vrot: -fallDir * (7.5 + deathFxRand() * 3.5), bounced: false
+      });
+    } else {
+      items.push({
+        kind: "sword", x: target.x + fallDir * 6, y: target.y - 2, z: 10,
+        vx: -fallDir * (64 + deathFxRand() * 34), vy: -14 + (deathFxRand() - 0.5) * 32, vz: 122,
+        rot: -0.3, vrot: -fallDir * (9.5 + deathFxRand() * 4), bounced: false
+      });
+      items.push({
+        kind: "shield", x: target.x - fallDir * 5, y: target.y + 2, z: 8,
+        vx: fallDir * (42 + deathFxRand() * 24), vy: 16 + (deathFxRand() - 0.5) * 28, vz: 92,
+        rot: 0, vrot: fallDir * (6 + deathFxRand() * 3), bounced: false
+      });
+    }
+    DEATH_FX.minions.push({
+      x: target.x, y: target.y, r: r, team: target.team, type: target.type || "melee",
+      fallDir: fallDir, t: 0, dur: 1.25, items: items
+    });
+  } else if (kind === "tower") {
+    var col = TEAM[target.team] || TEAM.blue;
+    var chunks = [];
+    var chunkCount = 6;
+    for (var ci = 0; ci < chunkCount; ci++) {
+      var ang = (ci / chunkCount) * Math.PI * 2 + (deathFxRand() - 0.5) * 0.45;
+      var spd = 48 + deathFxRand() * 88;
+      var sz = 11 + deathFxRand() * 9;
+      var verts = [];
+      var sides = 4 + Math.floor(deathFxRand() * 3);
+      for (var vi = 0; vi < sides; vi++) {
+        var va = (vi / sides) * Math.PI * 2;
+        var vr = sz * (0.68 + deathFxRand() * 0.42);
+        verts.push([Math.cos(va) * vr, Math.sin(va) * vr * 0.85]);
+      }
+      chunks.push({
+        x: target.x + Math.cos(ang) * 14,
+        y: target.y + Math.sin(ang) * 8,
+        z: 28 + deathFxRand() * 46,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.42,
+        vz: 48 + deathFxRand() * 78,
+        rot: deathFxRand() * Math.PI * 2,
+        vrot: (deathFxRand() - 0.5) * 10,
+        bounced: false,
+        verts: verts,
+        crested: ci < 2,
+        color: ci < 2 ? col.main : (ci % 2 === 0 ? "#8793a2" : "#6b7684"),
+        accent: ci < 2 ? col.light : "#4b5563"
+      });
+    }
+    DEATH_FX.towers.push({
+      x: target.x, y: target.y, team: target.team, t: 0, dur: 2.0, chunks: chunks
+    });
+  } else if (kind === "hero") {
+    var theme = HERO_KO_THEMES[target.archetype] || HERO_KO_THEMES.melee;
+    var sparks = [];
+    for (var si = 0; si < 9; si++) {
+      sparks.push({
+        ox: (deathFxRand() - 0.5) * 58,
+        vy: 145 + deathFxRand() * 175,
+        sz: 2.6 + deathFxRand() * 2.8,
+        delay: deathFxRand() * 0.08
+      });
+    }
+    DEATH_FX.heroes.push({
+      x: target.x, y: target.y, team: target.team, archetype: target.archetype,
+      theme: theme, t: 0, dur: 0.52,
+      baseW: 34, peakH: 165,
+      sparks: sparks
+    });
+  }
+}
+
+function updateDeathFx(now) {
+  resetDeathFxIfNeeded();
+  var curNow = now || 0;
+  var rawDt = DEATH_FX.lastNow > 0 ? (curNow - DEATH_FX.lastNow) / 1000 : 1 / 60;
+  DEATH_FX.lastNow = curNow;
+  if (!G || (G.mode !== "playing" && G.mode !== "ended")) return;
+  var dt = clamp(rawDt, 0, 0.05);
+
+  // 小兵倒地＋掉落武器物理
+  for (var i = DEATH_FX.minions.length - 1; i >= 0; i--) {
+    var mf = DEATH_FX.minions[i];
+    mf.t += dt;
+    for (var wi = 0; wi < mf.items.length; wi++) {
+      var it = mf.items[wi];
+      if (it.z > 0 || it.vz > 0) {
+        it.x += it.vx * dt;
+        it.y += it.vy * dt;
+        it.vz -= 540 * dt;
+        it.z += it.vz * dt;
+        it.rot += it.vrot * dt;
+        if (it.z <= 0) {
+          it.z = 0;
+          if (!it.bounced && Math.abs(it.vz) > 45) {
+            it.bounced = true;
+            it.vz = -it.vz * 0.36;
+            it.vx *= 0.55;
+            it.vy *= 0.55;
+            it.vrot *= 0.5;
+          } else {
+            it.vz = 0; it.vx = 0; it.vy = 0; it.vrot = 0;
+          }
+        }
+      }
+    }
+    if (mf.t >= mf.dur) DEATH_FX.minions.splice(i, 1);
+  }
+
+  // 防禦塔裂塊掉落彈地
+  for (var ti = DEATH_FX.towers.length - 1; ti >= 0; ti--) {
+    var tf = DEATH_FX.towers[ti];
+    tf.t += dt;
+    for (var ci = 0; ci < tf.chunks.length; ci++) {
+      var ch = tf.chunks[ci];
+      if (ch.z > 0 || ch.vz > 0) {
+        ch.x += ch.vx * dt;
+        ch.y += ch.vy * dt;
+        ch.vz -= 620 * dt;
+        ch.z += ch.vz * dt;
+        ch.rot += ch.vrot * dt;
+        if (ch.z <= 0) {
+          ch.z = 0;
+          if (!ch.bounced && Math.abs(ch.vz) > 55) {
+            ch.bounced = true;
+            ch.vz = -ch.vz * 0.34;
+            ch.vx *= 0.48;
+            ch.vy *= 0.48;
+            ch.vrot *= 0.42;
+          } else {
+            ch.vz = 0; ch.vx = 0; ch.vy = 0; ch.vrot = 0;
+          }
+        }
+      }
+    }
+    if (tf.t >= tf.dur) DEATH_FX.towers.splice(i, 1);
+  }
+
+  // 英雄 KO 光柱
+  for (var hi = DEATH_FX.heroes.length - 1; hi >= 0; hi--) {
+    DEATH_FX.heroes[hi].t += dt;
+    if (DEATH_FX.heroes[hi].t >= DEATH_FX.heroes[hi].dur) DEATH_FX.heroes.splice(hi, 1);
+  }
+}
+
+function drawMinionDeathFx(localTeam) {
+  for (var i = 0; i < DEATH_FX.minions.length; i++) {
+    var mf = DEATH_FX.minions[i];
+    if (mf.team !== localTeam && typeof isPointVisibleToTeam === "function" && !isPointVisibleToTeam(localTeam, mf.x, mf.y)) continue;
+    var alpha = mf.t <= 0.92 ? 1 : clamp(1 - (mf.t - 0.92) / (mf.dur - 0.92), 0, 1);
+    if (alpha <= 0.01) continue;
+    var col = TEAM[mf.team] || TEAM.blue;
+    var fallP = clamp(mf.t / 0.24, 0, 1);
+    var eased = 1 - Math.pow(1 - fallP, 2);
+    var bounce = (mf.t > 0.18 && mf.t < 0.30) ? Math.sin((mf.t - 0.18) / 0.12 * Math.PI) * 0.14 : 0;
+    var tilt = mf.fallDir * (eased * Math.PI * 0.48 - bounce);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // 倒地陰影
+    ctx.fillStyle = "rgba(0,0,0,.22)";
+    ctx.beginPath(); ctx.ellipse(mf.x + mf.fallDir * 8 * eased, mf.y + mf.r * 0.72, mf.r * 1.15, mf.r * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+
+    // 倒地本體（無武器）
+    ctx.save();
+    ctx.translate(mf.x, mf.y + mf.r * 0.55);
+    ctx.rotate(tilt);
+    ctx.translate(0, -mf.r * 0.55);
+    if (mf.type === "caster") {
+      ctx.fillStyle = col.dark;
+      ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(15, 15); ctx.lineTo(-15, 15); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#f2c9a0";
+      ctx.beginPath(); ctx.arc(0, -13, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = col.main;
+      ctx.beginPath(); ctx.moveTo(-10, -16); ctx.lineTo(0, -30); ctx.lineTo(10, -16); ctx.closePath(); ctx.fill();
+    } else {
+      var R = mf.type === "siege" ? 25 : 16;
+      ctx.fillStyle = col.dark;
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = col.main;
+      ctx.beginPath(); ctx.arc(0, -R * 0.32, R * 0.72, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = "#f2c9a0";
+      ctx.beginPath(); ctx.arc(0, -R * 0.18, R * 0.42, 0, Math.PI * 2); ctx.fill();
+      if (mf.type === "siege") {
+        ctx.strokeStyle = "#e8eef4"; ctx.lineWidth = 4.5;
+        ctx.beginPath(); ctx.arc(-14, -16, 9, Math.PI * 0.7, Math.PI * 1.7); ctx.stroke();
+        ctx.beginPath(); ctx.arc(14, -16, 9, Math.PI * 1.3, Math.PI * 2.3); ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 脫手掉落武器（劍／盾／法杖）
+    for (var wi = 0; wi < mf.items.length; wi++) {
+      var it = mf.items[wi];
+      ctx.fillStyle = "rgba(0,0,0,.2)";
+      ctx.beginPath(); ctx.ellipse(it.x, it.y + 6, 8, 3.2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.translate(it.x, it.y - it.z);
+      ctx.rotate(it.rot);
+      if (it.kind === "sword") {
+        ctx.strokeStyle = "#78350f"; ctx.lineWidth = 3.2; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-2, 0); ctx.stroke();
+        ctx.strokeStyle = "#facc15"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-2, -5); ctx.lineTo(-2, 5); ctx.stroke();
+        ctx.strokeStyle = "#e8eef4"; ctx.lineWidth = 3.6;
+        ctx.beginPath(); ctx.moveTo(-1, 0); ctx.lineTo(13, 0); ctx.stroke();
+      } else if (it.kind === "shield") {
+        ctx.fillStyle = "#a7b4c2"; ctx.strokeStyle = "#334155"; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(0, 0, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = col.main;
+        ctx.beginPath(); ctx.arc(0, 0, 3.6, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.strokeStyle = "#78350f"; ctx.lineWidth = 3; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(-12, 0); ctx.lineTo(8, 0); ctx.stroke();
+        ctx.fillStyle = col.light;
+        ctx.beginPath(); ctx.arc(10, 0, 4.8, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
+function drawTowerDebrisFx(localTeam) {
+  for (var i = 0; i < DEATH_FX.towers.length; i++) {
+    var tf = DEATH_FX.towers[i];
+    if (tf.team !== localTeam && typeof isPointVisibleToTeam === "function" && !isPointVisibleToTeam(localTeam, tf.x, tf.y)) continue;
+    var alpha = tf.t <= 1.55 ? 1 : clamp(1 - (tf.t - 1.55) / (tf.dur - 1.55), 0, 1);
+    if (alpha <= 0.01) continue;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    for (var ci = 0; ci < tf.chunks.length; ci++) {
+      var ch = tf.chunks[ci];
+      // 碎塊地面陰影
+      ctx.fillStyle = "rgba(0,0,0,.28)";
+      ctx.beginPath(); ctx.ellipse(ch.x, ch.y + 8, 12, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.translate(ch.x, ch.y - ch.z);
+      ctx.rotate(ch.rot);
+      ctx.fillStyle = ch.color;
+      ctx.strokeStyle = "#1f2937";
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      for (var vi = 0; vi < ch.verts.length; vi++) {
+        var vx = ch.verts[vi][0], vy = ch.verts[vi][1];
+        if (vi === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      // 亮面斜邊／隊色徽記碎片紋理
+      ctx.fillStyle = ch.accent;
+      ctx.beginPath();
+      ctx.moveTo(ch.verts[0][0] * 0.65, ch.verts[0][1] * 0.65);
+      ctx.lineTo(ch.verts[1][0] * 0.65, ch.verts[1][1] * 0.65);
+      ctx.lineTo(0, 0);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
+function drawHeroKoPillars(localTeam) {
+  for (var i = 0; i < DEATH_FX.heroes.length; i++) {
+    var fx = DEATH_FX.heroes[i];
+    if (fx.team !== localTeam && typeof isPointVisibleToTeam === "function" && !isPointVisibleToTeam(localTeam, fx.x, fx.y)) continue;
+    var p = clamp(fx.t / fx.dur, 0, 1);
+    var hScale = p < 0.16 ? (0.25 + (p / 0.16) * 0.75) : 1.0;
+    var wScale = p < 0.16 ? (0.85 + (p / 0.16) * 0.27)
+               : (p < 0.45 ? (1.12 - ((p - 0.16) / 0.29) * 0.12)
+               : Math.max(0.06, 1.0 - ((p - 0.45) / 0.55) * 0.94));
+    var alpha = p < 0.45 ? 1.0 : clamp(1 - (p - 0.45) / 0.55, 0, 1);
+    var th = fx.theme || HERO_KO_THEMES.melee;
+    var bw = fx.baseW * wScale;
+    var bh = fx.peakH * hScale;
+    var gx = fx.x, gy = fx.y + 12;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // 1. 地面爆發光暈
+    var gg = ctx.createRadialGradient(gx, gy, 2, gx, gy, Math.max(12, fx.baseW * 1.65));
+    gg.addColorStop(0, "rgba(255,255,255,.92)");
+    gg.addColorStop(0.45, th.outer);
+    gg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = gg;
+    ctx.beginPath(); ctx.ellipse(gx, gy, Math.max(12, fx.baseW * 1.65 * wScale), 16, 0, 0, Math.PI * 2); ctx.fill();
+
+    // 2. 外層尖刺能量焰（寬底收尖、銳利鋸齒閃電火焰輪廓）
+    ctx.save();
+    ctx.shadowColor = th.glow;
+    ctx.shadowBlur = (typeof LOW_FX !== "undefined" && LOW_FX) ? 0 : 18;
+    ctx.fillStyle = th.outer;
+    ctx.beginPath();
+    ctx.moveTo(gx - bw * 1.15, gy + 4);
+    ctx.lineTo(gx - bw * 1.45, gy - bh * 0.16);
+    ctx.lineTo(gx - bw * 0.72, gy - bh * 0.24);
+    ctx.lineTo(gx - bw * 0.95, gy - bh * 0.44);
+    ctx.lineTo(gx - bw * 0.42, gy - bh * 0.58);
+    ctx.lineTo(gx - bw * 0.52, gy - bh * 0.74);
+    ctx.lineTo(gx, gy - bh);
+    ctx.lineTo(gx + bw * 0.52, gy - bh * 0.74);
+    ctx.lineTo(gx + bw * 0.42, gy - bh * 0.58);
+    ctx.lineTo(gx + bw * 0.95, gy - bh * 0.44);
+    ctx.lineTo(gx + bw * 0.72, gy - bh * 0.24);
+    ctx.lineTo(gx + bw * 1.45, gy - bh * 0.16);
+    ctx.lineTo(gx + bw * 1.15, gy + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // 3. 中層高亮焰芯
+    ctx.fillStyle = th.mid;
+    ctx.beginPath();
+    ctx.moveTo(gx - bw * 0.68, gy + 2);
+    ctx.lineTo(gx - bw * 0.82, gy - bh * 0.18);
+    ctx.lineTo(gx - bw * 0.46, gy - bh * 0.34);
+    ctx.lineTo(gx - bw * 0.56, gy - bh * 0.56);
+    ctx.lineTo(gx, gy - bh * 0.91);
+    ctx.lineTo(gx + bw * 0.56, gy - bh * 0.56);
+    ctx.lineTo(gx + bw * 0.46, gy - bh * 0.34);
+    ctx.lineTo(gx + bw * 0.82, gy - bh * 0.18);
+    ctx.lineTo(gx + bw * 0.68, gy + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // 4. 純白極亮核心光柱（#ffffff）
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(gx - bw * 0.34, gy + 1);
+    ctx.lineTo(gx - bw * 0.26, gy - bh * 0.50);
+    ctx.lineTo(gx, gy - bh * 0.86);
+    ctx.lineTo(gx + bw * 0.26, gy - bh * 0.50);
+    ctx.lineTo(gx + bw * 0.34, gy + 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // 5. 少量細碎光點向上飄散
+    for (var si = 0; si < fx.sparks.length; si++) {
+      var sp = fx.sparks[si];
+      var st = fx.t - sp.delay;
+      if (st <= 0) continue;
+      var sx = gx + sp.ox * (0.65 + p * 0.35);
+      var sy = gy - st * sp.vy - 12;
+      var sr = sp.sz * (1 - p * 0.55);
+      ctx.fillStyle = si % 2 === 0 ? "#ffffff" : th.spark;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - sr * 1.9);
+      ctx.lineTo(sx + sr * 0.65, sy);
+      ctx.lineTo(sx, sy + sr * 1.2);
+      ctx.lineTo(sx - sr * 0.65, sy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
 function drawMonster(mon, now) {
   if (!mon) return;
   if (mon.isEpic && typeof drawEpicMonster === "function") { drawEpicMonster(mon, now); return; }
@@ -1862,7 +2262,7 @@ function drawSheikModel(h, sp, now) {
   // 4. 頭部 icon
   drawSmashHeadIcon(h, sp, now, { cy: -17, boxD: 28, lead: 2.5, faceSign: faceSign });
 
-  // 5. 纏白繃帶的右手＋銀藍微光飛針（Q 施放帶銀白扇形針影）
+  // 5. 纏白繃帶的右手（俐落空手忍者手勢，Q 施放保留銀白扇形動作殘影）
   var throwing = qFlash || atkPulse > 0.05;
   ctx.save();
   if (throwing) {
@@ -1878,13 +2278,8 @@ function drawSheikModel(h, sp, now) {
   ctx.beginPath(); ctx.ellipse(3, 0, 6.2, 3.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.fillStyle = "#cbd5e1";
   ctx.fillRect(2, -3.0, 5.2, 6.0);
-  ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 1.8; ctx.lineCap = "round";
-  [-0.22, 0, 0.22].forEach(function (na) {
-    ctx.beginPath();
-    ctx.moveTo(8, 0);
-    ctx.lineTo(8 + Math.cos(na) * 13, Math.sin(na) * 13);
-    ctx.stroke();
-  });
+  ctx.fillStyle = "#e2e8f0"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(8.2, 0, 2.7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   if (qFlash) {
     ctx.strokeStyle = "rgba(224,242,254,.92)"; ctx.lineWidth = 3.0;
     ctx.beginPath(); ctx.arc(8, 0, 24, -0.55, 0.55); ctx.stroke();
@@ -3931,6 +4326,7 @@ function render(now) {
   ctx.translate(-G.cam.x, -G.cam.y);
 
   var localTeam = (G && G.player && G.player.team) ? G.player.team : "blue";
+  if (typeof updateDeathFx === "function") updateDeathFx(now);
   drawMap(now);
   if (typeof drawBushes === "function") drawBushes(ctx, now, localTeam);
   drawAttackRange(now);   // 任務三十：普攻距離圈（瞄準中自動隱藏）
@@ -4288,6 +4684,8 @@ function render(now) {
     ctx.restore();
   });
   G.structures.forEach(function (st) { drawStructure(st, now); });
+  drawTowerDebrisFx(localTeam);
+  drawMinionDeathFx(localTeam);
   (G.monsters || []).forEach(function (mon) {
     if (!mon || mon.alive) return;
     if (mon.isEpic || mon.side === localTeam || typeof isPointVisibleToTeam !== "function" || isPointVisibleToTeam(localTeam, mon.homeX, mon.homeY)) {
@@ -4754,6 +5152,7 @@ function render(now) {
     }
   });
   ctx.globalAlpha = 1;
+  drawHeroKoPillars(localTeam);
   // v1.1-c：1/4 解析度離屏戰爭迷霧（低負擔合成，保留盲丟命中傷害浮字可讀性）
   if (G && G.mode === "playing" && typeof drawFogOfWar === "function") {
     drawFogOfWar(ctx, VW, VH, dprX, dprY, G.cam.x, G.cam.y, s, localTeam);

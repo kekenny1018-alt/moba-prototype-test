@@ -120,14 +120,12 @@ function interruptPeachChannel(h) {
   if (!h || !h.peachChannelR) return false;
   h.peachChannelR = null;
   addParticles(h.x, h.y - 12, 16, "#f9a8d4", 150, 0.45, 4);
-  if (h.isPlayer) addText(h.x, h.y, "🍑 綻放中斷", "#f9a8d4", true);
   return true;
 }
 function interruptBrickR(h) {
   if (!h || !h.brickRChannel) return false;
   h.brickRChannel = null;
   addParticles(h.x, h.y - 12, 16, "#38bdf8", 160, 0.45, 4);
-  if (h.isPlayer) addText(h.x, h.y, "🌀 漩渦中斷", "#7dd3fc", true);
   return true;
 }
 function lianggeGrantAp(h, amt, msg) {
@@ -135,7 +133,6 @@ function lianggeGrantAp(h, amt, msg) {
   h.magePermAp = (h.magePermAp || 0) + amt;
   addParticles(h.x, h.y - 12, 12, "#e879f9", 170, 0.45, 4);
   addParticles(h.x, h.y - 12, 6, "#fde047", 130, 0.4, 3.5);
-  if (h.isPlayer) addText(h.x, h.y - 18, msg || ("✨ +" + amt + " AP"), "#f0abfc", true);
 }
 /* 任務二十八薩姆斯被動能量過載：技能（Q/W/E/R）命中敵方英雄且內建
    冷卻就緒時觸發強化普攻 4s（samusEmpoweredAtk/Until），內建冷卻 3.5s；
@@ -298,8 +295,6 @@ function sheikDetonate(h, target, opts) {
   var pCol = isFullSix ? "#f59e0b" : "#a855f7";
   addParticles(target.x, target.y - 14, pCount, pCol, consumeAll ? 230 : 175, consumeAll ? 0.5 : 0.38, consumeAll ? 5 : 4);
   addParticles(target.x, target.y - 14, consumeAll ? 10 : 6, "#2dd4bf", consumeAll ? 170 : 135, consumeAll ? 0.45 : 0.35, consumeAll ? 4 : 3.2);
-  if (h.isPlayer)
-    addText(target.x, target.y, "🥷 影針引爆 x" + n, isFullSix ? "#fbbf24" : "#d8b4fe", consumeAll);
   return n;
 }
 /* 任務三十四希克 E 草叢式煙霧：自身煙霧區（G.aoes sheikSmoke、半徑 160、
@@ -354,7 +349,6 @@ function interruptSamusBeam(h) {
   if (!h || !h.samusBeam) return false;
   h.samusBeam = null;
   addParticles(h.x, h.y - 12, 16, "#38bdf8", 160, 0.45, 4);
-  if (h.isPlayer) addText(h.x, h.y, "⚡ 雷射中斷", "#7dd3fc", true);
   return true;
 }
 var samusUidSeq = 0;   // 任務二十八：Q 穿透 hitIds 單位序號（懶賦值）
@@ -699,7 +693,6 @@ function damage(target, amount, source, opts) {
       clearDotEffects(target);
       grantItemSpeed(target, 0.15, 1.0);
       addParticles(target.x, target.y - 12, 30, "#c084fc", 240, 0.6, 5);
-      addText(target.x, target.y, "💀 死神保命", "#d8b4fe", true);
     } else if (hasItem(target, "nirvana") && G.time >= (target.nirvanaCdUntil || 0) &&
         (target.reviveCount || 0) < 2) {
       dealt = Math.max(0, target.hp - 1);
@@ -713,7 +706,6 @@ function damage(target, amount, source, opts) {
       if (target.kongChargingQ) { target.kongChargingQ = false; kongStartCooldown(target); }
       if (target.samusChargingQ) interruptSamusCharge(target);
       addParticles(target.x, target.y - 12, 34, "#f9a8d4", 220, 0.8, 5);
-      addText(target.x, target.y, "🪷 涅槃復活中", "#fbcfe8", true);
     }
   }
   target.hp -= dealt;
@@ -819,7 +811,6 @@ function damage(target, amount, source, opts) {
     target.tankPassiveCdUntil = G.time + 35;
     addShield(target, Math.round(100 + target.maxHp * 0.18), 3.5, target);
     addParticles(target.x, target.y - 12, 18, "#38bdf8", 180, 0.5, 4.5);
-    addText(target.x, target.y, "⚡ 能量力場", "#7dd3fc", true);
   }
   // 塔仇恨：英雄在塔下打敵方英雄，塔轉火
   // v1.1-d：僅在「技能實際命中敵方單位／造成傷害」時觸發草叢暴露（普攻、空放技能、自身強化、蓄力與未命中位移皆不暴露）
@@ -986,7 +977,6 @@ function damage(target, amount, source, opts) {
     target.demonSlashCdUntil = G.time + 75;
     addMagicShield(target, 160 + 0.70 * heroStats(target).ad, 3.0);
     addParticles(target.x, target.y - 12, 20, "#a78bfa", 190, 0.5, 4.5);
-    addText(target.x, target.y, "🛡️ 御魔護盾", "#c4b5fd", true);
   }
   // 任務六十六影刃 E 靈魂解放：記錄對敵方英雄造成的傷害
   if (dealt > 0 && target.kind === "hero" && source && source.kind === "hero" &&
@@ -1012,7 +1002,6 @@ function damage(target, amount, source, opts) {
       G.aoes.push({ kind: "ring", x: target.x, y: target.y, r: 155, t: 0, dur: 0.42, team: target.team });
       addParticles(target.x, target.y - 8, 26, "#e879f9", 240, 0.5, 5);
       sfx("boom");
-      if (target.isPlayer) addText(target.x, target.y - 14, "💥 秘能反噬", "#f0abfc", true);
     }
   }
   if (target.hp <= 0 && target.alive) killUnit(target, source, opts);
@@ -1089,6 +1078,7 @@ function killUnit(target, source, opts) {
         });
       }
     }
+    if (typeof spawnDeathFx === "function") spawnDeathFx("minion", target);
   } else if (target.kind === "hero") {
     target.deaths++;
     var killerTeam = enemyOf(target.team);
@@ -1244,6 +1234,7 @@ function killUnit(target, source, opts) {
     }
     feed((killer ? ((typeof getHeroDisplayName === "function") ? getHeroDisplayName(killer, false) : killer.name) : TEAM[killerTeam].name + "方") + " 擊倒了 " + ((typeof getHeroDisplayName === "function") ? getHeroDisplayName(target, false) : target.name));
     sfx("death");
+    if (typeof spawnDeathFx === "function") spawnDeathFx("hero", target);
     if (!reducedMotion) G.cam.shake = Math.max(G.cam.shake, 4.5);
   } else if (target.kind === "tower") {
     var localTeamT = (G.player && G.player.team) ? G.player.team : "blue";
@@ -1291,6 +1282,7 @@ function killUnit(target, source, opts) {
     addParticles(target.x, target.y, 28, "#cbd5e1", 280, 0.9, 6.5, "square");
     addParticles(target.x, target.y, 18, col, 240, 0.85, 5.5, "spark");
     sfx("tower");
+    if (typeof spawnDeathFx === "function") spawnDeathFx("tower", target);
     if (!reducedMotion) G.cam.shake = Math.max(G.cam.shake, 6.5);
     if (target.order === 1)
       feed(TEAM[enemyOf(target.team)].name + "方兵線獲得攻城兵增援");
@@ -1778,7 +1770,6 @@ function basicAttack(h, aimAngle, targetMode, opts) {
           beep(55, 0.45, "sine", 0.14, 32);
         }
         addParticles(fu.x, fu.y - 10, LOW_FX ? 10 : 26, "#fbbf24", 260, 0.5, 5);
-        addText(fu.x, fu.y, "💥 重拳!", "#fbbf24", true);
       }
       h.kongChargedAtkReady = false; h.kongChargeRatio = 0;
       // 任務十七：重拳命中不顯示倍率浮字，僅粒子（滿蓄另有 💥 重拳!）
@@ -2180,7 +2171,6 @@ function interruptSamusCharge(h) {
   if (h.ai) h.ai.samusReleaseAt = 0;
   samusStartCooldown(h);
   addParticles(h.x, h.y - 12, 14, "#38bdf8", 150, 0.4, 4);
-  if (h.isPlayer) addText(h.x, h.y, "🔵 蓄能中斷", "#7dd3fc", true);
   return true;
 }
 function applyCastLock(h, dur) {
@@ -2211,7 +2201,6 @@ function yoneEReturn(h, died) {
         damage(m.target, m.stored * popRatio, h, { skill: true, dmgType: "true", yoneEPop: true });
         addParticles(m.target.x, m.target.y - 10, 18, "#e11d48", 220, 0.45, 4.5);
         addParticles(m.target.x, m.target.y - 10, 10, "#a855f7", 170, 0.4, 4);
-        addText(m.target.x, m.target.y - 14, "👻 靈魂引爆", "#fda4af", true);
       }
     }
     addParticles(h.x, h.y - 8, 18, "#a855f7", 180, 0.4, 4);
@@ -2357,7 +2346,6 @@ function castSkill(h, key, aim) {
       if (q1Hit) {
         h.yoneQStacks = Math.min(2, (h.yoneQStacks || 0) + 1);
         h.yoneQStackUntil = G.time + 6.0;
-        if (h.yoneQStacks >= 2 && h.isPlayer) addText(h.x, h.y - 14, "🌪️ 旋風就緒", "#7dd3fc", true);
       }
       G.aoes.push({ kind: "yoneThrust", x: h.x, y: h.y, angle: aim.angle, len: q1Len, halfW: q1HalfW, t: 0, dur: 0.18, team: h.team, source: h });
       if (h.isPlayer) sfx("cast");
@@ -3147,7 +3135,6 @@ function updateProjectiles(dt) {
             applyStun(hitU, 0.45, "暈眩");
             if (hitU.kind === "hero") {
               interruptRecall(hitU); interruptPeachChannel(hitU); interruptSamusBeam(hitU); interruptSamusCharge(hitU); interruptBrickR(hitU);
-              addText(hitU.x, hitU.y - 16, "🪝 勾中!", "#fde047", true);
             }
             addParticles(hitU.x, hitU.y - 10, 14, "#fde047", 200, 0.45, 4.5);
             sfx("boom");
@@ -3215,7 +3202,6 @@ function updateProjectiles(dt) {
               if (u.kind === "hero") {
                 u.sheikArmorShredUntil = G.time + 3.0;
                 u.sheikArmorShredPct = 0.18;
-                addText(u.x, u.y - 16, "💣 破防", "#e879f9", true);
               }
             }
             addParticles(u.x, u.y - 10, 10, "#a855f7", 190, 0.4, 4);
@@ -3282,7 +3268,6 @@ function updateProjectiles(dt) {
             damage(u, p.onHitDmg, p.source, { dmgType: "phys", onHit: true });
           if (p.markArmorBreak && u.alive) {   // 任務九破甲箭矢命中標記 3s
             u.armorBreakUntil = G.time + 3.0; u.armorBreakBy = p.source;
-            addText(u.x, u.y, "🏹 破甲", "#fda4af", true);
           }
           if (p.slowFactor && u.alive) applySlow(u, p.slowFactor, p.slowDur || 1.2);
           addParticles(u.x, u.y - 10, 8, p.color, 150, 0.35, 4);
@@ -3535,7 +3520,6 @@ function updateHeroCommon(h, dt) {
     h.stunUntil = 0; h.stunDur = 0; h.stunLabel = ""; h.slowUntil = 0; h.sleepUntil = 0; h.sleepDur = 0;
     addParticles(h.x, h.y - 12, 40, "#f9a8d4", 260, 0.8, 5);
     addParticles(h.x, h.y - 12, 20, "#fde047", 180, 0.6, 4.5);
-    addText(h.x, h.y, "🪷 涅槃復活", "#fbcfe8", true);
     if (h.isPlayer) sfx("level");
   }
   if (!h.alive) {
