@@ -116,7 +116,7 @@ function recommendedItems(h) {
   // 依對手類型動態調整：對法師推魔防、對物理推物防、對坦克推穿透/重傷
   var foe = null;
   if (typeof G !== "undefined" && G && G.heroes)
-    foe = G.heroes.filter(function (o) { return o !== h; })[0];
+    foe = G.heroes.filter(function (o) { return o && o.team !== h.team; })[0];
   if (foe) {
     var counter = null;
     // 克制推薦（新裝池）：對法師魔防鞋/仙靈、對坦克混沌/鋼鐵長槍、對物理物防鞋/護衛軍
@@ -192,6 +192,10 @@ function canLevelSkill(h, key) {
     var rCap = h.level >= 16 ? 3 : (h.level >= 11 ? 2 : (h.level >= 6 ? 1 : 0));
     return cur < rCap;
   }
+  var rMust = h.level >= 18 ? 3 : (h.level >= 13 ? 2 : (h.level >= 8 ? 1 : 0));
+  if ((h.skillRanks.r || 0) < rMust) return false;
+  var hasUnlearnedBasic = (h.skillRanks.q || 0) === 0 || (h.skillRanks.w || 0) === 0 || (h.skillRanks.e || 0) === 0;
+  if (hasUnlearnedBasic && cur >= 1) return false;
   return cur < Math.min(5, Math.ceil(h.level / 2));
 }
 function levelUpSkill(h, key) {

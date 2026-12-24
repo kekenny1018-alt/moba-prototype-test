@@ -349,7 +349,7 @@ function sheikFireNeedle(h, angle, rm, ad, castCounts) {
   return true;
 }
 /* 任務二十八薩姆斯 R 雷射中斷（暈眩/擊退/睡眠/死亡/瞬移；普通傷害不中斷） */
-var SAMUS_BEAM_TURN_RATE = 0.70;   // v1.1-i：薩姆斯 R 雷射最大轉向角速度（約 40°/s）
+var SAMUS_BEAM_TURN_RATE = 1.10;   // v1.1-i：薩姆斯 R 雷射最大轉向角速度（約 40°/s），，這邊是我改的，從0.7改成1.1了
 function interruptSamusBeam(h) {
   if (!h || !h.samusBeam) return false;
   h.samusBeam = null;
@@ -798,7 +798,7 @@ function damage(target, amount, source, opts) {
         G.time >= (source.fountainHealCutUntil || 0))
       source.hp = Math.min(source.maxHp, source.hp + dealt * source.spellVamp);
   }
-  // v1.1-o 莉安格被動秘法蓄積：技能命中敵方英雄永久 +2 AP（冷卻 4 秒，擊殺 +5 AP 不受此冷卻限制）
+  // v1.1-o 莉安格被動秘法蓄積：技能命中敵方英雄永久 +1 AP（冷卻 4 秒，擊殺 +5 AP 不受此冷卻限制），，這邊是我改的，改成+1
   if (opts.skill && !opts.isDot && !opts.onHit && source && source.kind === "hero" &&
       source.archetype === "mage" && target.kind === "hero" && source.team !== target.team) {
     if (G.time >= (source.magePassiveCdUntil || 0)) {
@@ -808,7 +808,7 @@ function damage(target, amount, source, opts) {
       if (!source._mageCreditedCasts[mKey]) {
         source._mageCreditedCasts[mKey] = true;
         source.magePassiveCdUntil = G.time + 4.0;
-        lianggeGrantAp(source, 2);
+        lianggeGrantAp(source, 1);
       }
     }
   }
@@ -1072,12 +1072,22 @@ function killUnit(target, source, opts) {
       }
     }
   } else if (target.kind === "minion") {
-    // 經驗：附近敵方英雄
-    G.heroes.forEach(function (h) {
-      if (h.alive && h.team !== target.team && dist(h, target) < 560) gainXp(h, target.xpValue);
+    // 經驗：附近敵方英雄（560px 內存活敵方英雄）
+    var nearEnemyHeroes = G.heroes.filter(function (h) {
+      return h.alive && h.team !== target.team && dist(h, target) < 560;
+    });
+    nearEnemyHeroes.forEach(function (h) {
+      gainXp(h, target.xpValue);
     });
     if (source && source.kind === "hero" && source.team !== target.team) {
       gainGold(source, target.goldValue, target);
+    } else if (nearEnemyHeroes.length > 0) {
+      var fallbackGold = Math.round(target.goldValue * 0.75 / nearEnemyHeroes.length);
+      if (fallbackGold > 0) {
+        nearEnemyHeroes.forEach(function (h) {
+          gainGold(h, fallbackGold, target);
+        });
+      }
     }
   } else if (target.kind === "hero") {
     target.deaths++;
@@ -1161,11 +1171,18 @@ function killUnit(target, source, opts) {
     target.epicBuffUntil = 0;
     if (killer) {
       killer.kills++; gainGold(killer, 280, target); gainXp(killer, 190);
-      if (killer.archetype === "mage") lianggeGrantAp(killer, 5, "✨ 秘法蓄積 +5 AP");
+      if (killer.archetype === "mage") lianggeGrantAp(killer, 3, "✨ 秘法蓄積 +3 AP");//這邊是我改的，改成+3
     }
     else {
-      var other = G.heroes.filter(function (h) { return h.team === killerTeam; })[0];
-      if (other) { gainGold(other, 180, target); gainXp(other, 140); }
+      var teamHeroes = G.heroes.filter(function (h) { return h.team === killerTeam; });
+      if (teamHeroes.length > 0) {
+        var shareGold = Math.round(180 / teamHeroes.length);
+        var shareXp = Math.round(140 / teamHeroes.length);
+        teamHeroes.forEach(function (th) {
+          gainGold(th, shareGold, target);
+          gainXp(th, shareXp);
+        });
+      }
     }
     // 任務六 / v1.1-a：傳說風格擊殺播報（雙圓頭像＋橫幅＋斜向紅斬擊；kill feed 保留）
     var prevStreak = target.streak || 0;
@@ -1262,8 +1279,15 @@ function killUnit(target, source, opts) {
       durMs: 2500
     });
     feed(TEAM[target.team].name + "方" + target.name + "被摧毀");
-    var hero = G.heroes.filter(function (h) { return h.team !== target.team; })[0];
-    if (hero) { gainGold(hero, 230, target); gainXp(hero, 130); }
+    var towerTeamHeroes = G.heroes.filter(function (h) { return h.team !== target.team; });
+    if (towerTeamHeroes.length > 0) {
+      var towerGold = Math.round(230 / towerTeamHeroes.length);
+      var towerXp = Math.round(130 / towerTeamHeroes.length);
+      towerTeamHeroes.forEach(function (th) {
+        gainGold(th, towerGold, target);
+        gainXp(th, towerXp);
+      });
+    }
     addParticles(target.x, target.y, 28, "#cbd5e1", 280, 0.9, 6.5, "square");
     addParticles(target.x, target.y, 18, col, 240, 0.85, 5.5, "spark");
     sfx("tower");
@@ -2123,7 +2147,7 @@ function samusStartCharge(h, aimAngle) {
 function samusReleaseCharge(h, aimAngle) {
   if (!h || !h.samusChargingQ) return false;
   h.samusChargingQ = false;
-  var ratio = clamp(h.samusChargeTime / (h.samusMaxCharge || 1.25), 0, 1);
+  var ratio = clamp(h.samusChargeTime / (h.samusMaxCharge || 1.00), 0, 1);//這裡是我改的，暫時改成1秒
   var angle = (typeof aimAngle === "number" && isFinite(aimAngle)) ? aimAngle
     : (h.samusChargeAngle != null ? h.samusChargeAngle : samusQAim(h).angle);
   h.samusChargeAngle = null; h.samusHoldTime = 0; h.samusFullNotified = false;
@@ -2455,7 +2479,7 @@ function castSkill(h, key, aim) {
     // updateHeroCommon 處理），起點留定時炸彈（引信 0.50s 任務三十、半徑 95，
     // updateAoes 結算爆炸＋25% 緩速 1.2s、命中英雄觸發被動）
     h.facing = aim.angle;
-    G.aoes.push({ kind: "samusBomb", x: h.x, y: h.y, r: 95, t: 0, dur: 0.50,   // 任務三十引信 0.75->0.50
+    G.aoes.push({ kind: "samusBomb", x: h.x, y: h.y, r: 95, t: 0, dur: 0.35,   // 任務三十引信 0.75->0.50，，這裡是我改的，改成0.35秒了
       team: h.team, source: h, dmg: (82 + 0.46 * s.ap) * rm, fired: false });   // 任務四十三薩姆斯 W 下修
     h.dashTime = 0.22; h.dashVx = Math.cos(aim.angle) * (175 / 0.22);
     h.dashVy = Math.sin(aim.angle) * (175 / 0.22);
