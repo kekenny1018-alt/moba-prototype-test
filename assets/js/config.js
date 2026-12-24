@@ -96,12 +96,12 @@ var DIFFS = {
   hard:   { label: "困難", hpMul: 1, adMul: 1, skillMul: 1, goldMul: 1,
             react: 0.22, reactMin: 0.18, reactMax: 0.26, comboDelay: 0.16,
             aimErr: 0.06, dodgeChance: 0.75, dashDodge: true,  aaHesitate: 0.00,
-            kiteChance: 0.85, retreatBonus: 0.00, execP: 0.30, execMe: 0.32, samusCharge: 1.00 },
+            kiteChance: 0.85, retreatBonus: 0.00, execP: 0.30, execMe: 0.32, samusCharge: 0.90 },
   expert: { label: "地獄", hpMul: 1, adMul: 1, skillMul: 1, goldMul: 1,
             react: 0.12, reactMin: 0.10, reactMax: 0.15, comboDelay: 0.05,
             aimErr: 0.025, dodgeChance: 0.94, dashDodge: true, aaHesitate: 0.00,
-            kiteChance: 1.00, retreatBonus: -0.04, execP: 0.38, execMe: 0.24, samusCharge: 1.18 }
-};
+            kiteChance: 1.00, retreatBonus: -0.04, execP: 0.38, execMe: 0.24, samusCharge: 1.00 }
+};//這邊是我改的，拉的時間有修改過喔
 
 var KONG_MAX_HOLD = 2.4;
 /* 任務二十九：薩姆斯 Q 移除 SAMUS_MAX_HOLD 自動發射——蓄滿 1.4s 後 ratio=1 待機，
@@ -134,11 +134,11 @@ var MINION_HP_SCALE_CAP = 3.5;
 var MINION_AD_SCALE_CAP = 3.8;
 var MINION_STRUCT_MUL_CAP = 3.6;
 var FINALE_TIME = 300;             // 任務六十二：5 分鐘進入決戰時刻加速出兵（21s -> 15s）
-var RESPAWN_BASE = 5;
-var RESPAWN_PER_LV = 1.4;
+var RESPAWN_BASE = 3;              // v1.2 任務 3：原 5 -> 60%
+var RESPAWN_PER_LV = 0.84;         // v1.2 任務 3：原 1.4 -> 60%
 var RESPAWN_TIME_RAMP_START = 180; // 3 分鐘後隨對局時間額外拉長復活時間
-var RESPAWN_PER_MIN_AFTER = 1.8;
-var RESPAWN_MAX = 42;
+var RESPAWN_PER_MIN_AFTER = 1.08;  // v1.2 任務 3：原 1.8 -> 60%
+var RESPAWN_MAX = 25.2;            // v1.2 任務 3：原 42 -> 60%
 var ITEM_SELL_RATIO = 0.7;   // 任務五十一：裝備出售退還購買價比例（70%）
 var PARTICLE_CAP_DESKTOP = 120, PARTICLE_CAP_PHONE = 75;
 var LOCKSTEP_HZ = 30;                 // 任務五十八：幀同步邏輯頻率（實測不順可集中切回 20）

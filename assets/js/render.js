@@ -1110,22 +1110,795 @@ function getHeroPropAnchorLocal(h, side, normX, normY, angleOverride, skipMotion
   return { x: px1 * ca - py2 * sa, y: -4 + px1 * sa + py2 * ca, angle: angle, flipY: flipY };
 }
 
+function getSamusMuzzleLocal(h, angleOverride) {
+  var ang = (typeof angleOverride === "number" && isFinite(angleOverride))
+    ? angleOverride : heroPropAngle(h, false);
+  var dir = Math.cos(ang) < 0 ? -1 : 1;
+  var px = dir * 15, py = -3, len = 30;
+  return { x: px + Math.cos(ang) * len, y: py + Math.sin(ang) * len, angle: ang };
+}
+
 function getSamusMuzzleWorld(h, angleOverride) {
-  var pset = HERO_PROPS_CONFIG.samus;
-  var cfg = pset && pset.front;
-  var nx = (cfg && cfg.muzzleX != null) ? cfg.muzzleX : 0.96;
-  var ny = (cfg && cfg.muzzleY != null) ? cfg.muzzleY : 0.50;
-  var loc = getHeroPropAnchorLocal(h, "front", nx, ny, angleOverride, true);
+  var loc = getSamusMuzzleLocal(h, angleOverride);
   return { x: h.x + loc.x, y: h.y + loc.y, angle: loc.angle };
 }
 
+function getFoxMuzzleLocal(h, angleOverride) {
+  var ang = (typeof angleOverride === "number" && isFinite(angleOverride))
+    ? angleOverride : heroWeaponAngle(h);
+  var dir = Math.cos(ang) < 0 ? -1 : 1;
+  var px = dir * 13, py = 0, len = 24;
+  return { x: px + Math.cos(ang) * len, y: py + Math.sin(ang) * len, angle: ang };
+}
+
 function getFoxMuzzleWorld(h, angleOverride) {
-  var pset = HERO_PROPS_CONFIG.fox;
-  var cfg = pset && pset.front;
-  var nx = (cfg && cfg.muzzleX != null) ? cfg.muzzleX : 0.95;
-  var ny = (cfg && cfg.muzzleY != null) ? cfg.muzzleY : 0.24;
-  var loc = getHeroPropAnchorLocal(h, "front", nx, ny, angleOverride, true);
+  var loc = getFoxMuzzleLocal(h, angleOverride);
   return { x: h.x + loc.x, y: h.y + loc.y, angle: loc.angle };
+}
+
+/* ===== v1.2 任務 2：5 隻大亂鬥角色（完全比照 mage / tank 骨架、座標系與圖層寫法） ===== */
+function smashHeadFlipX(h) {
+  var ang = heroWeaponAngle(h);
+  var cf = Math.cos(ang);
+  if (cf < -0.08) h._smashHeadDir = -1;
+  else if (cf > 0.08) h._smashHeadDir = 1;
+  return h._smashHeadDir || (cf < 0 ? -1 : 1);
+}
+
+function smashGaitSwing(h, now) {
+  return h.moving
+    ? Math.sin(h.walkPhase || 0)
+    : Math.sin((now || 0) / 520 + (h.team === "red" ? 1.7 : 0)) * 0.16;
+}
+
+function drawSmashGroundShadow(rx, ry, oy) {
+  var sg = ctx.createRadialGradient(0, oy, 2, 0, oy, rx + 3);
+  sg.addColorStop(0, "rgba(0,0,0,.36)");
+  sg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = sg;
+  ctx.beginPath(); ctx.ellipse(0, oy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawSmashBodyFlash(h, r) {
+  if (!h || h.flash <= 0) return;
+  var fa = clamp(h.flash / 0.085, 0, 1);
+  ctx.fillStyle = h.flashCrit
+    ? ("rgba(253,224,71," + (fa * 0.42).toFixed(3) + ")")
+    : ("rgba(255,255,255," + (fa * 0.36).toFixed(3) + ")");
+  ctx.beginPath(); ctx.arc(0, 4, r, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawSmashHeadIcon(h, sp, now, opts) {
+  if (!sp || !sp.canvas) return;
+  opts = opts || {};
+  var fx = Math.cos(h.facing || 0), fy = Math.sin(h.facing || 0);
+  var cy = opts.cy != null ? opts.cy : -17;
+  var boxD = opts.boxD || 29;
+  var lead = opts.lead != null ? opts.lead : 2.5;
+  var faceSign = opts.faceSign || smashHeadFlipX(h);
+  var sc = Math.min(boxD / sp.w, boxD / sp.h);
+  var dw = sp.w * sc, dh = sp.h * sc;
+  // 對齊 mage / tank 頭部隨 (fx, fy) 微移，且保持正向不倒立
+  var hx = fx * lead;
+  var hy = cy + fy * 2.0;
+
+  // 頭部下方柔和接觸投影壓在衣領與肩膀上
+  var shY = hy + dh * 0.38;
+  var hg = ctx.createRadialGradient(hx, shY, 1, hx, shY, dw * 0.46);
+  hg.addColorStop(0, "rgba(0,0,0,.38)");
+  hg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = hg;
+  ctx.beginPath(); ctx.ellipse(hx, shY, dw * 0.42, dh * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.save();
+  ctx.translate(hx, hy);
+  if (faceSign < 0) ctx.scale(-1, 1);
+  ctx.drawImage(sp.canvas, -dw / 2, -dh / 2, dw, dh);
+  if (h.flash > 0 && sp.flashCanvas) {
+    var hfa = clamp(h.flash / 0.085, 0, 1);
+    var prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = prevAlpha * hfa * (h.flashCrit ? 0.90 : 0.78);
+    ctx.drawImage(sp.flashCanvas, -dw / 2, -dh / 2, dw, dh);
+    ctx.globalAlpha = prevAlpha;
+  }
+  ctx.restore();
+
+  if (h.flash > 0 && h.flashCrit) {
+    var cfa = clamp(h.flash / 0.085, 0, 1);
+    var cg = ctx.createRadialGradient(hx, hy, boxD * 0.30, hx, hy, boxD * 0.72);
+    cg.addColorStop(0, "rgba(253,224,71," + (cfa * 0.40).toFixed(3) + ")");
+    cg.addColorStop(1, "rgba(253,224,71,0)");
+    ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.arc(hx, hy, boxD * 0.72, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(253,224,71," + (cfa * 0.95).toFixed(3) + ")";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.arc(hx, hy, boxD * 0.52, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+/* 1. 森喜鋼（kong）— 重裝大猩猩鬥士（比照 tank 寬厚骨架） */
+function drawKongModel(h, sp, now) {
+  var fx = Math.cos(h.facing || 0), fy = Math.sin(h.facing || 0);
+  var wAng = (h.atkAnim > 0 && typeof h.atkAnimAngle === "number") ? h.atkAnimAngle : heroWeaponAngle(h);
+  var faceSign = smashHeadFlipX(h);
+  var swing = smashGaitSwing(h, now);
+  var atkPulse = (h.atkAnim || 0) > 0 ? Math.sin(clamp(h.atkAnim / 0.24, 0, 1) * Math.PI) : 0;
+  var tSec = (now || 0) * 0.001;
+  var charging = !!h.kongChargingQ;
+  var chargeRatio = charging ? clamp((h.kongChargeTime || 0) / (h.kongMaxCharge || 1.4), 0, 1) : 0;
+  var chargedReady = !!h.kongChargedAtkReady;
+  var fullCharge = (charging && chargeRatio >= 0.99) || chargedReady;
+  var erupting = !!h.kongWindup || !!h.kongLaunch;
+  var fistJitterX = charging ? Math.sin(tSec * 62) * (1.2 + chargeRatio * 2.0) : 0;
+  var fistJitterY = charging ? Math.cos(tSec * 54) * (1.0 + chargeRatio * 1.5) : 0;
+  var tieSway = h.moving ? Math.sin((h.walkPhase || 0) * 1.1) * 3.4 : Math.sin(tSec * 2.4) * 1.0;
+  var stepY = h.moving ? swing * 2.6 : 0;
+
+  drawSmashGroundShadow(30, 10.5, 22);
+
+  // E / R 雙臂張開衝擊氣浪
+  if (erupting) {
+    ctx.strokeStyle = "rgba(251,146,60,.82)"; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.arc(0, 2, 35 + Math.sin(tSec * 18) * 3, Math.PI * 0.72, Math.PI * 1.28); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 2, 35 + Math.sin(tSec * 18) * 3, -Math.PI * 0.28, Math.PI * 0.28); ctx.stroke();
+  }
+
+  // 1. 粗壯深紅棕雙腿
+  ctx.save();
+  ctx.scale(faceSign, 1);
+  ctx.fillStyle = "#5c2c16"; ctx.strokeStyle = "#1f0d05"; ctx.lineWidth = 2.2;
+  roundRect(-14.5, 13 + stepY, 10.5, 9.5, 4); ctx.fill(); ctx.stroke();
+  roundRect(4, 13 - stepY, 10.5, 9.5, 4); ctx.fill(); ctx.stroke();
+
+  // 2. 寬厚微前傾的毛絨軀幹
+  var torsoG = ctx.createLinearGradient(-21, -11, 21, 18);
+  torsoG.addColorStop(0, "#7c3f1d");
+  torsoG.addColorStop(0.5, "#5c2c16");
+  torsoG.addColorStop(1, "#3a190b");
+  ctx.fillStyle = torsoG; ctx.strokeStyle = "#1f0d05"; ctx.lineWidth = 2.8;
+  roundRect(-21 + Math.abs(fx) * 0.8, -10, 42, 27, 12); ctx.fill(); ctx.stroke();
+
+  // 3. 淺米膚色圓弧胸肌（#f3cfa0）
+  var chestG = ctx.createLinearGradient(0, -6, 0, 12);
+  chestG.addColorStop(0, "#f3cfa0");
+  chestG.addColorStop(1, "#d8a96e");
+  ctx.fillStyle = chestG; ctx.strokeStyle = "#5c2c16"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.ellipse(-5.5, 2, 7.8, 6.2, 0.14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(7.0, 2, 7.8, 6.2, -0.14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // 4. 胸前斜垂的鮮紅寬領帶（#dc2626）＋金黃字飾（#facc15）
+  ctx.fillStyle = "#dc2626"; ctx.strokeStyle = "#7f1d1d"; ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(-2.5, -5.5);
+  ctx.lineTo(4.5, -5.5);
+  ctx.lineTo(8.2 + tieSway * 0.6, 11.5);
+  ctx.lineTo(4.2 + tieSway, 18.0);
+  ctx.lineTo(-0.8 + tieSway * 0.6, 11.5);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ef4444";
+  roundRect(-3.6, -7.8, 9.2, 5.2, 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#facc15";
+  ctx.fillRect(1.8 + tieSway * 0.55, 8.8, 4.4, 2.2);
+  ctx.fillRect(2.6 + tieSway * 0.72, 12.2, 3.2, 2.0);
+  ctx.restore();
+
+  // 5. 頭部 icon（貼合於肩膀上方並隨左右翻轉）
+  drawSmashHeadIcon(h, sp, now, { cy: -17, boxD: 31, lead: 2.5, faceSign: faceSign });
+
+  // 6. 左手厚實巨拳（深紅棕前臂＋淺米膚色巨拳）
+  ctx.save();
+  ctx.translate(-faceSign * (erupting ? 26 : 21), erupting ? -5 : (2 + swing * 2.4));
+  ctx.rotate(faceSign * (erupting ? -0.78 : (0.14 - swing * 0.1)));
+  ctx.fillStyle = "#5c2c16"; ctx.strokeStyle = "#1f0d05"; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.ellipse(0, 0, 7.6, 9.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#f3cfa0";
+  ctx.beginPath(); ctx.ellipse(0, 10.5, 9.4, 8.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#7c3f1d"; ctx.lineWidth = 1.5;
+  [-3.8, 0, 3.8].forEach(function (kx) {
+    ctx.beginPath(); ctx.moveTo(kx, 12.8); ctx.lineTo(kx, 17.2); ctx.stroke();
+  });
+  ctx.restore();
+
+  // 7. 右手主力巨拳（Q 蓄力放大震動＋紅橘／亮黃光暈，E/R 雙臂外張）
+  var rActive = charging || chargedReady || atkPulse > 0.05;
+  var rScale = 1 + (charging ? 0.36 * chargeRatio : (chargedReady ? 0.24 : 0));
+  ctx.save();
+  if (erupting) {
+    ctx.translate(faceSign * 26, -5);
+    ctx.rotate(faceSign * 0.78);
+  } else if (rActive) {
+    ctx.translate(faceSign * 17 + fistJitterX, -1 + fistJitterY);
+    ctx.rotate(wAng);
+    if (Math.cos(wAng) < 0) ctx.scale(1, -1);
+    ctx.translate(8 + atkPulse * 14, 0);
+    ctx.rotate(-Math.PI / 2);
+  } else {
+    ctx.translate(faceSign * 21, 2 - swing * 2.4);
+    ctx.rotate(faceSign * (-0.14 + swing * 0.1));
+  }
+  ctx.scale(rScale, rScale);
+
+  if (charging || chargedReady) {
+    var gRad = 22 + (fullCharge ? 7 : chargeRatio * 5);
+    var fg = ctx.createRadialGradient(0, 10, 3, 0, 10, gRad);
+    fg.addColorStop(0, fullCharge ? "rgba(253,224,71,.92)" : "rgba(251,146,60,.86)");
+    fg.addColorStop(0.55, "rgba(239,68,68,.55)");
+    fg.addColorStop(1, "rgba(239,68,68,0)");
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(0, 10, gRad, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.fillStyle = "#5c2c16"; ctx.strokeStyle = "#1f0d05"; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.ellipse(0, 0, 7.8, 10.0, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  var fistG = ctx.createRadialGradient(-2, 8, 2, 0, 11, 10.8);
+  fistG.addColorStop(0, fullCharge ? "#fde047" : (charging ? "#fb923c" : "#f3cfa0"));
+  fistG.addColorStop(0.65, charging ? "#dc2626" : "#d8a96e");
+  fistG.addColorStop(1, charging ? "#7f1d1d" : "#a87743");
+  ctx.fillStyle = fistG;
+  ctx.beginPath(); ctx.ellipse(0, 11, 10.0, 9.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = charging ? "#fef08a" : "#7c3f1d"; ctx.lineWidth = 1.5;
+  [-4.0, 0, 4.0].forEach(function (kx) {
+    ctx.beginPath(); ctx.moveTo(kx, 13.4); ctx.lineTo(kx, 18.0); ctx.stroke();
+  });
+  if (fullCharge) {
+    ctx.strokeStyle = Math.sin(tSec * 20) > 0 ? "#fef08a" : "#fb923c";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.arc(0, 11, 13.8 + Math.sin(tSec * 20) * 2.0, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+
+  drawSmashBodyFlash(h, 25);
+
+  if (h.kongWindup) {
+    var wp2 = clamp(h.kongWindup.t / Math.max(0.05, h.kongWindup.dur), 0, 1);
+    ctx.font = Math.round(28 + wp2 * 12) + "px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("🔨", fx * 8, -38 - wp2 * 12 + fy * 2);
+  }
+}
+
+/* 2. 碧姬公主（peach）— 華麗優雅輔助（完全對齊 mage 莉安格骨架與圖層） */
+function drawPeachModel(h, sp, now) {
+  var fx = Math.cos(h.facing || 0), fy = Math.sin(h.facing || 0);
+  var faceSign = smashHeadFlipX(h);
+  var swing = smashGaitSwing(h, now);
+  var atkPulse = (h.atkAnim || 0) > 0 ? Math.sin(clamp(h.atkAnim / 0.24, 0, 1) * Math.PI) : 0;
+  var tSec = (now || 0) * 0.001;
+  var gTime = (typeof G !== "undefined" && G) ? (G.time || 0) : 0;
+  var shieldOn = ((h.shield || 0) > 0 && gTime < (h.shieldUntil || 0)) || gTime < (h.toadShieldUntil || 0);
+  var channelingR = !!h.peachChannelR;
+  var swayAmt = h.moving ? 4.4 : 1.5;
+  var swayPhase = h.moving ? (h.walkPhase || tSec * 4.5) : (tSec * 2.3 + (h.team === "red" ? 1.8 : 0));
+  var sway = Math.sin(swayPhase) * swayAmt;
+
+  // 1. 腳下微光旋轉細環＋4 顆粉金微星點（對齊 mage 第 1 層）
+  ctx.save();
+  ctx.translate(0, 16);
+  ctx.strokeStyle = "rgba(251,207,232,.52)";
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([10, 7]);
+  ctx.lineDashOffset = -tSec * 24;
+  ctx.beginPath(); ctx.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#facc15";
+  for (var si = 0; si < 4; si++) {
+    var sa = tSec * 1.4 + si * Math.PI / 2;
+    ctx.beginPath(); ctx.arc(Math.cos(sa) * 26, Math.sin(sa) * 11, 1.8, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+
+  // E 護盾／R 綻放：裙擺外圍粉金花瓣與愛心光暈
+  if (shieldOn || channelingR) {
+    ctx.save();
+    ctx.translate(0, 6);
+    var auraG = ctx.createRadialGradient(0, 0, 14, 0, 0, 40);
+    auraG.addColorStop(0, "rgba(251,207,232,0)");
+    auraG.addColorStop(0.65, channelingR ? "rgba(244,114,182,.34)" : "rgba(251,207,232,.26)");
+    auraG.addColorStop(1, "rgba(250,204,21,0)");
+    ctx.fillStyle = auraG;
+    ctx.beginPath(); ctx.ellipse(0, 0, 40, 22, 0, 0, Math.PI * 2); ctx.fill();
+    for (var pi = 0; pi < 6; pi++) {
+      var pa = tSec * (channelingR ? 2.6 : 1.5) + pi * (Math.PI / 3);
+      var px = Math.cos(pa) * 32, py = Math.sin(pa) * 13;
+      ctx.save();
+      ctx.translate(px, py); ctx.rotate(pa * 0.3);
+      if (pi % 2 === 0) {
+        ctx.fillStyle = "#fbcfe8"; ctx.strokeStyle = "#f472b6"; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.ellipse(0, 0, 4.8, 2.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.moveTo(0, 3.2);
+        ctx.bezierCurveTo(-4.8, -0.5, -4.4, -4.2, 0, -1.6);
+        ctx.bezierCurveTo(4.4, -4.2, 4.8, -0.5, 0, 3.2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // 2. 背後隨移動微擺的金髮尾端（對齊 mage 第 2 層 (-fx, -fy) 投影）
+  ctx.fillStyle = "#eab308"; ctx.strokeStyle = "#92400e"; ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-fy * 10, fx * 10 - 11);
+  ctx.quadraticCurveTo(-fx * 18 - fy * (12 + sway * 0.8), -fy * 18 + fx * (12 + sway * 0.8) + 6,
+    -fx * 28 - fy * (sway * 1.1), -fy * 28 + fx * (sway * 1.1) + 12);
+  ctx.quadraticCurveTo(-fx * 18 + fy * (12 - sway * 0.8), -fy * 18 - fx * (12 - sway * 0.8) + 6,
+    fy * 10, -fx * 10 - 11);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  // 3. 鐘形大蓬蓬長裙（對齊 mage 長袍 y: -3..+25）
+  ctx.save();
+  ctx.scale(faceSign, 1);
+
+  if (h.peachDash) {
+    ctx.strokeStyle = "rgba(249,168,212,.78)"; ctx.lineWidth = 3.8; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-12, 2); ctx.quadraticCurveTo(-24, 6, -34, 1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-10, 14); ctx.quadraticCurveTo(-22, 18, -32, 13); ctx.stroke();
+  }
+
+  var skirtG = ctx.createLinearGradient(0, -3, 0, 26);
+  skirtG.addColorStop(0, "#fbcfe8");
+  skirtG.addColorStop(0.45, "#f472b6");
+  skirtG.addColorStop(1, "#db2777");
+  ctx.fillStyle = skirtG; ctx.strokeStyle = "#701a45"; ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-10, -2); ctx.lineTo(10, -2);
+  ctx.quadraticCurveTo(20, 10, 22 + sway * 0.25, 22);
+  ctx.quadraticCurveTo(0, 27, -22 + sway * 0.25, 22);
+  ctx.quadraticCurveTo(-20, 10, -10, -2);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  // 純白蕾絲波浪花邊下擺（#f8fafc）＋淡金滾邊（#facc15）
+  ctx.fillStyle = "#f8fafc"; ctx.strokeStyle = "#9d174d"; ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (var li = 0; li < 5; li++) {
+    var lx = -17 + li * 8.5 + sway * 0.25;
+    ctx.moveTo(lx - 4.6, 21);
+    ctx.quadraticCurveTo(lx, 26.8, lx + 4.6, 21);
+  }
+  ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#facc15"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-17 + sway * 0.2, 19); ctx.quadraticCurveTo(0, 23, 17 + sway * 0.2, 19); ctx.stroke();
+
+  // 腰際桃紅裙撐（#db2777）
+  ctx.fillStyle = "#db2777"; ctx.strokeStyle = "#831843"; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.ellipse(-11.5, 5.5, 8.2, 6.0, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(11.5, 5.5, 8.2, 6.0, 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // 上身＋蓬鬆粉紅泡泡袖＋中央水藍金邊胸針（#38bdf8 / #facc15）
+  ctx.fillStyle = "#f472b6"; ctx.strokeStyle = "#701a45"; ctx.lineWidth = 2.0;
+  roundRect(-9.5, -10, 19, 12, 5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fbcfe8";
+  ctx.beginPath(); ctx.arc(-11.5, -6, 5.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(11.5, -6, 5.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#facc15"; ctx.strokeStyle = "#92400e"; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.ellipse(0.5, -4, 3.8, 4.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath(); ctx.ellipse(0.5, -4, 2.0, 2.8, 0, 0, Math.PI * 2); ctx.fill();
+
+  // 4. 白色長手套（#f8fafc）
+  ctx.fillStyle = "#f8fafc"; ctx.strokeStyle = "#64748b"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(-14, 2 + swing * 1.5, 3.6, 6.8, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(14, 1 - swing * 1.5 - atkPulse * 3, 3.6, 6.8, -0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  // 5. 頭部 icon（對齊 mage 頭部位置）
+  drawSmashHeadIcon(h, sp, now, { cy: -17, boxD: 29, lead: 2.5, faceSign: faceSign });
+
+  // 6. 右側斜舉的粉白波浪邊小洋傘（R 期間旋轉）
+  ctx.save();
+  ctx.translate(faceSign * 16, 1 - atkPulse * 4);
+  ctx.scale(faceSign, 1);
+  ctx.rotate(0.28 + (channelingR ? Math.sin(tSec * 10) * 0.24 : swing * 0.06) - atkPulse * 0.25);
+  ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2.6; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(0, 10); ctx.lineTo(0, -24); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, -14, 13.5, Math.PI, 0, false); ctx.closePath();
+  ctx.fillStyle = "#f472b6"; ctx.fill();
+  ctx.fillStyle = "#f8fafc";
+  ctx.beginPath(); ctx.moveTo(0, -27.5); ctx.quadraticCurveTo(-5, -20, -6.5, -14); ctx.lineTo(0, -14); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, -27.5); ctx.quadraticCurveTo(7, -20, 11.5, -14); ctx.lineTo(5.5, -14); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#db2777"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(0, -14, 13.5, Math.PI, 0, false); ctx.closePath(); ctx.stroke();
+  // 波浪傘緣
+  ctx.fillStyle = "#f8fafc";
+  [-9, -3, 3, 9].forEach(function (ux) {
+    ctx.beginPath(); ctx.arc(ux, -14, 2.8, 0, Math.PI, false); ctx.fill();
+  });
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath(); ctx.arc(0, -29.2, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  drawSmashBodyFlash(h, 24);
+}
+
+/* 3. 薩姆斯（samus）— 科幻裝甲砲手（比照 tank 裝甲比例與圖層） */
+function drawSamusModel(h, sp, now) {
+  var fx = Math.cos(h.facing || 0), fy = Math.sin(h.facing || 0);
+  var cannonAng = heroPropAngle(h, false);
+  var aimDir = Math.cos(cannonAng) < 0 ? -1 : 1;
+  var faceSign = smashHeadFlipX(h);
+  var swing = smashGaitSwing(h, now);
+  var atkPulse = (h.atkAnim || 0) > 0 ? Math.sin(clamp(h.atkAnim / 0.24, 0, 1) * Math.PI) : 0;
+  var tSec = (now || 0) * 0.001;
+  var gTime = (typeof G !== "undefined" && G) ? (G.time || 0) : 0;
+  var charging = !!h.samusChargingQ;
+  var chargeRatio = charging ? clamp((h.samusChargeTime || 0) / (h.samusMaxCharge || 1.25), 0, 1) : 0;
+  var beaming = !!h.samusBeam;
+  var empowered = !!(h.samusEmpoweredAtk && gTime < (h.samusEmpoweredUntil || 0));
+  var recoilX = beaming ? (Math.sin((now || 0) * 0.085) * 1.8 - 1.5) : (-atkPulse * 4.5);
+  var stepY = h.moving ? swing * 2.8 : 0;
+
+  drawSmashGroundShadow(26, 9.8, 22);
+
+  // W 翻滾橘黃變形球光環
+  if ((h.dashTime || 0) > 0) {
+    ctx.strokeStyle = "rgba(251,191,36,.88)"; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.ellipse(0, 4, 28, 22, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.scale(faceSign, 1);
+
+  // 1. 修長俐落的橘金裝甲雙腿（#ea8c2e）與鵝黃內襯（#d4c258）＋暗灰關節（#334155）
+  ctx.fillStyle = "#334155"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.8;
+  roundRect(-9.5, 8 + stepY, 6.4, 10, 2.5); ctx.fill(); ctx.stroke();
+  roundRect(3.1, 8 - stepY, 6.4, 10, 2.5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#d4c258"; ctx.strokeStyle = "#713f12"; ctx.lineWidth = 1.3;
+  roundRect(-10, 8.5 + stepY, 7.2, 6.2, 2); ctx.fill(); ctx.stroke();
+  roundRect(2.8, 8.5 - stepY, 7.2, 6.2, 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ea8c2e"; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 1.8;
+  roundRect(-10.8, 15.5 + stepY, 8.6, 6.5, 2.6); ctx.fill(); ctx.stroke();
+  roundRect(2.2, 15.5 - stepY, 8.6, 6.5, 2.6); ctx.fill(); ctx.stroke();
+
+  // 2. 鵝黃腰身（#d4c258）＋暗灰機械腰節
+  ctx.fillStyle = "#334155"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.6;
+  roundRect(-10.5, 4.5, 21, 6, 2.5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#d4c258";
+  roundRect(-9.0, 5.2, 18, 4.6, 2); ctx.fill();
+
+  // 3. 深紅胸甲（#b91c1c）
+  var chestG = ctx.createLinearGradient(-13, -9, 13, 8);
+  chestG.addColorStop(0, "#dc2626");
+  chestG.addColorStop(0.55, "#b91c1c");
+  chestG.addColorStop(1, "#7f1d1d");
+  ctx.fillStyle = chestG; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 2.4;
+  roundRect(-13, -8, 26, 15.5, 7); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-7.5, -3); ctx.lineTo(0, 3); ctx.lineTo(7.5, -3); ctx.stroke();
+
+  // 左手橘金護臂（#ea8c2e）＋暗灰肘關節（#334155）
+  ctx.fillStyle = "#334155"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(-16.5, 2, 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ea8c2e"; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 1.8;
+  roundRect(-20.2, 2 + swing * 2, 7.0, 9.5, 3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fbbf24";
+  ctx.beginPath(); ctx.arc(-16.7, 12.2 + swing * 2, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // 招牌超大金屬橘金圓球肩甲（帶高光與微亮綠點 #4ade80）
+  [[-16.5 - fy * 1.5, -7 + fx * 1.2], [16.5 + fy * 1.5, -7 - fx * 1.2]].forEach(function (pt) {
+    var sx = pt[0], sy = pt[1];
+    var sg = ctx.createRadialGradient(sx - 2.5, sy - 2.5, 1.5, sx, sy, 10.6);
+    sg.addColorStop(0, "#fbbf24");
+    sg.addColorStop(0.38, "#ea8c2e");
+    sg.addColorStop(0.78, "#b45309");
+    sg.addColorStop(1, "#78350f");
+    ctx.fillStyle = sg; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(sx, sy, 10.0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#7f1d1d"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(sx, sy, 6.5, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.68)";
+    ctx.beginPath(); ctx.ellipse(sx - 2.8, sy - 3.2, 3.2, 1.8, -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#4ade80";
+    ctx.beginPath(); ctx.arc(sx + 2.8, sy + 2.4, 1.8, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.restore();
+
+  // 4. 頭部 icon（嵌於雙肩甲間）
+  drawSmashHeadIcon(h, sp, now, { cy: -17, boxD: 28, lead: 2.2, faceSign: faceSign });
+
+  // 5. 右手粗壯青綠色機械臂砲（#0ea5a4，錨點 (aimDir*15, -3)，長度 30）
+  ctx.save();
+  ctx.translate(aimDir * 15, -3);
+  ctx.rotate(cannonAng);
+  if (aimDir < 0) ctx.scale(1, -1);
+  ctx.translate(recoilX, 0);
+  var barrelG = ctx.createLinearGradient(0, -7, 30, 7);
+  barrelG.addColorStop(0, "#2dd4bf");
+  barrelG.addColorStop(0.55, "#0ea5a4");
+  barrelG.addColorStop(1, "#115e59");
+  ctx.fillStyle = barrelG; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2.3;
+  ctx.beginPath();
+  ctx.moveTo(0, -6.8); ctx.lineTo(27.5, -5.8); ctx.lineTo(30, -4.2);
+  ctx.lineTo(30, 4.2); ctx.lineTo(27.5, 5.8); ctx.lineTo(0, 6.8);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#334155";
+  ctx.fillRect(8, -6.5, 3.8, 13);
+  ctx.fillRect(19, -6.1, 3.4, 12.2);
+  ctx.fillStyle = "#4ade80";
+  ctx.beginPath(); ctx.ellipse(29.5, 0, 2.1, 4.0, 0, 0, Math.PI * 2); ctx.fill();
+
+  if (charging || beaming || empowered) {
+    var glowR = charging ? (5 + 12 * chargeRatio) : (beaming ? 11 : (7.2 + Math.sin(tSec * 12) * 1.4));
+    var mg = ctx.createRadialGradient(30, 0, 1, 30, 0, glowR + 9);
+    mg.addColorStop(0, "rgba(255,255,255,.95)");
+    mg.addColorStop(0.45, "rgba(56,189,248,.88)");
+    mg.addColorStop(1, "rgba(56,189,248,0)");
+    ctx.fillStyle = mg;
+    ctx.beginPath(); ctx.arc(30, 0, glowR + 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath(); ctx.arc(30, 0, glowR, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(30, 0, glowR * 0.44, 0, Math.PI * 2); ctx.fill();
+    if (beaming) {
+      ctx.strokeStyle = "rgba(186,230,253,.92)"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(32, 0, 5.2, 15 + Math.sin(tSec * 45) * 3, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "rgba(74,222,128,.75)"; ctx.lineWidth = 1.9;
+      ctx.beginPath(); ctx.ellipse(36, 0, 4.0, 21 + Math.cos(tSec * 38) * 3, 0, 0, Math.PI * 2); ctx.stroke();
+    } else if (charging && chargeRatio >= 0.99) {
+      ctx.strokeStyle = Math.sin(tSec * 24) > 0 ? "#ffffff" : "#38bdf8";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(30, 0, glowR + 5 + Math.sin(tSec * 24) * 2, 0, Math.PI * 2); ctx.stroke();
+      if (!LOW_FX) {
+        ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 1.6;
+        for (var ai = 0; ai < 3; ai++) {
+          var aa = tSec * 14 + ai * (Math.PI * 2 / 3);
+          ctx.beginPath();
+          ctx.moveTo(30 + Math.cos(aa) * 8, Math.sin(aa) * 8);
+          ctx.lineTo(30 + Math.cos(aa + 0.35) * 18, Math.sin(aa + 0.35) * 18);
+          ctx.lineTo(30 + Math.cos(aa + 0.7) * 14, Math.sin(aa + 0.7) * 14);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  ctx.restore();
+
+  drawSmashBodyFlash(h, 24);
+}
+
+/* 4. 火狐（fox）— 高機動星際射手（比照 mage / tank 骨架與 (-fx,-fy) 尾巴投影） */
+function drawFoxModel(h, sp, now) {
+  var fx = Math.cos(h.facing || 0), fy = Math.sin(h.facing || 0);
+  var gunAng = heroWeaponAngle(h);
+  var aimDir = Math.cos(gunAng) < 0 ? -1 : 1;
+  var faceSign = smashHeadFlipX(h);
+  var swing = smashGaitSwing(h, now);
+  var atkPulse = (h.atkAnim || 0) > 0 ? Math.sin(clamp(h.atkAnim / 0.24, 0, 1) * Math.PI) : 0;
+  var tSec = (now || 0) * 0.001;
+  var gTime = (typeof G !== "undefined" && G) ? (G.time || 0) : 0;
+  var swayAmt = h.moving ? 5.2 : 1.9;
+  var swayPhase = h.moving ? (h.walkPhase || tSec * 4.5) : (tSec * 2.8 + (h.team === "red" ? 2.1 : 0));
+  var sway = Math.sin(swayPhase) * swayAmt;
+  var stepY = h.moving ? swing * 2.8 : 0;
+  var qFiring = (h.foxTripleShots || 0) > 0 || !!h.foxTripleActive ||
+    ((h.atkAnim || 0) > 0.04 && gTime < (h.foxAtkSpdUntil || 0));
+
+  drawSmashGroundShadow(25, 9.5, 22);
+
+  // 1. 背後隨移動輕快擺動的蓬鬆橘褐白尖狐尾（#d97706 / #fef3c7）
+  ctx.fillStyle = "#d97706"; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-fx * 6 - fy * 6, -fy * 6 + fx * 6 + 10);
+  ctx.quadraticCurveTo(-fx * 22 - fy * (10 + sway), -fy * 22 + fx * (10 + sway) + 12,
+    -fx * 35 - fy * (sway * 1.15), -fy * 35 + fx * (sway * 1.15) + 9);
+  ctx.quadraticCurveTo(-fx * 22 + fy * (6 - sway * 0.7), -fy * 22 - fx * (6 - sway * 0.7) + 4,
+    -fx * 6 + fy * 6, -fy * 6 - fx * 6 + 8);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fef3c7";
+  ctx.beginPath();
+  ctx.arc(-fx * 32 - fy * (sway * 1.05), -fy * 32 + fx * (sway * 1.05) + 8.5, 5.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.scale(faceSign, 1);
+
+  // 2. 軍綠長褲（#3f6212）與銀白紅頭戰靴（#cbd5e1 / #ef4444）
+  ctx.fillStyle = "#3f6212"; ctx.strokeStyle = "#1a2e05"; ctx.lineWidth = 1.8;
+  roundRect(-9, 9 + stepY, 6.2, 9, 2.5); ctx.fill(); ctx.stroke();
+  roundRect(2.8, 9 - stepY, 6.2, 9, 2.5); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#cbd5e1"; ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1.6;
+  roundRect(-10, 16.5 + stepY, 7.8, 5.5, 2.2); ctx.fill(); ctx.stroke();
+  roundRect(2.2, 16.5 - stepY, 7.8, 5.5, 2.2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ef4444";
+  ctx.fillRect(-10, 19.2 + stepY, 7.6, 2.6);
+  ctx.fillRect(2.2, 19.2 - stepY, 7.6, 2.6);
+
+  // 3. 冰白短版飛行夾克（#e2e8f0）＋藍光領緣（#38bdf8）＋紅肩章（#ef4444）
+  var jG = ctx.createLinearGradient(-13, -8, 13, 12);
+  jG.addColorStop(0, "#f8fafc");
+  jG.addColorStop(0.55, "#e2e8f0");
+  jG.addColorStop(1, "#cbd5e1");
+  ctx.fillStyle = jG; ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 2.2;
+  roundRect(-13, -7, 26, 17, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#3f6212";
+  roundRect(-4.5, -5.5, 9, 15, 2); ctx.fill();
+  ctx.fillStyle = "#ef4444";
+  roundRect(-13, -6.5, 5.5, 4.2, 1.5); ctx.fill();
+  roundRect(7.5, -6.5, 5.5, 4.2, 1.5); ctx.fill();
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(-7, -6.5); ctx.lineTo(0, 1.5); ctx.lineTo(7, -6.5); ctx.stroke();
+
+  // 腰側銀藍六角形反射器
+  ctx.save();
+  ctx.translate(-9.5, 7.5);
+  ctx.fillStyle = "#cbd5e1"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (var ri = 0; ri < 6; ri++) {
+    var ra = ri * (Math.PI / 3);
+    if (ri === 0) ctx.moveTo(Math.cos(ra) * 4.2, Math.sin(ra) * 4.2);
+    else ctx.lineTo(Math.cos(ra) * 4.2, Math.sin(ra) * 4.2);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath(); ctx.arc(0, 0, 2.0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  // 鮮紅領巾（#dc2626）
+  ctx.fillStyle = "#dc2626"; ctx.strokeStyle = "#7f1d1d"; ctx.lineWidth = 1.6;
+  roundRect(-11, -9.2, 22, 5.8, 2.8); ctx.fill(); ctx.stroke();
+
+  // 左手臂
+  ctx.fillStyle = "#e2e8f0"; ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.ellipse(-14, 1 + swing * 2, 4.4, 7.2, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#1e293b";
+  ctx.beginPath(); ctx.arc(-15, 8.5 + swing * 2, 3.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  // 4. 頭部 icon
+  drawSmashHeadIcon(h, sp, now, { cy: -17, boxD: 29, lead: 2.5, faceSign: faceSign });
+
+  // 5. 右手持黑灰科幻雷射手槍（#1e293b，錨點 (aimDir*13, 0)，長度 24）
+  ctx.save();
+  ctx.translate(aimDir * 13, 0);
+  ctx.rotate(gunAng);
+  if (aimDir < 0) ctx.scale(1, -1);
+  ctx.translate(-atkPulse * 4.0, 0);
+  ctx.fillStyle = "#e2e8f0"; ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1.8;
+  roundRect(-3, -3.8, 10, 7.6, 3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#1e293b";
+  ctx.beginPath(); ctx.arc(6.5, 0, 3.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#1e293b"; ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(6, -3.6); ctx.lineTo(24, -2.8); ctx.lineTo(24, 3.2); ctx.lineTo(6, 4.0);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#38bdf8";
+  ctx.fillRect(10.5, -1.2, 10, 2.4);
+  if (qFiring) {
+    ctx.shadowColor = "#38bdf8"; ctx.shadowBlur = LOW_FX ? 0 : 12;
+    ctx.fillStyle = "#e0f2fe";
+    drawFourPointStar(26, 0, 8.2 + Math.sin(tSec * 40) * 1.8, 2.8, tSec * 12);
+    ctx.fill();
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath(); ctx.arc(24.5, 0, 3.4, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+
+  drawSmashBodyFlash(h, 23);
+}
+
+/* 5. 希克（sheik）— 暗影忍者刺客（比照 mage 飄帶與 tank/mage 2.5D 立姿） */
+function drawSheikModel(h, sp, now) {
+  var fx = Math.cos(h.facing || 0), fy = Math.sin(h.facing || 0);
+  var wAng = (h.atkAnim > 0 && typeof h.atkAnimAngle === "number") ? h.atkAnimAngle : heroWeaponAngle(h);
+  var faceSign = smashHeadFlipX(h);
+  var swing = smashGaitSwing(h, now);
+  var atkPulse = (h.atkAnim || 0) > 0 ? Math.sin(clamp(h.atkAnim / 0.24, 0, 1) * Math.PI) : 0;
+  var tSec = (now || 0) * 0.001;
+  var gTime = (typeof G !== "undefined" && G) ? (G.time || 0) : 0;
+  var isFast = gTime < (h.speedBuffUntil || 0) || gTime < (h.itemSpeedUntil || 0) ||
+    !!h.sheikDash || !!h.sheikRush || (h.dashTime || 0) > 0;
+  var qFlash = (h.sheikQShots || 0) > 0 || (h.castAnim || 0) > 0.04;
+  var swayAmt = h.moving ? 5.6 : 1.8;
+  var swayPhase = h.moving ? (h.walkPhase || tSec * 4.5) : (tSec * 2.6 + (h.team === "red" ? 1.5 : 0));
+  var sway = Math.sin(swayPhase) * swayAmt;
+  var stepY = h.moving ? swing * 2.6 : 0;
+
+  // 加速／位移身後淡藍殘影
+  if (isFast) {
+    var prevA = ctx.globalAlpha;
+    [1, 2].forEach(function (ti) {
+      var off = ti * 13;
+      ctx.save();
+      ctx.translate(-fx * off, -fy * off * 0.45 + 3);
+      ctx.globalAlpha = prevA * (ti === 1 ? 0.34 : 0.18);
+      ctx.fillStyle = "#3b82f6";
+      ctx.beginPath(); ctx.ellipse(0, 0, 13, 18, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    });
+    ctx.globalAlpha = prevA;
+  }
+
+  drawSmashGroundShadow(22, 8.8, 22);
+
+  // 1. 背後隨移動俐落飛揚的長條純白圍巾飄帶（#f8fafc，(-fx, -fy) 投影）
+  ctx.fillStyle = "#f8fafc"; ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-fx * 4 - fy * 6, -fy * 4 + fx * 6 - 7);
+  ctx.quadraticCurveTo(-fx * 20 - fy * (8 + sway * 0.7), -fy * 20 + fx * (8 + sway * 0.7) + 4,
+    -fx * 37 - fy * (sway * 1.1), -fy * 37 + fx * (sway * 1.1) + 9);
+  ctx.quadraticCurveTo(-fx * 20 + fy * (5 - sway * 0.6), -fy * 20 - fx * (5 - sway * 0.6) + 2,
+    -fx * 4 + fy * 4, -fy * 4 - fx * 4 - 4);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  ctx.save();
+  ctx.scale(faceSign, 1);
+
+  // 2. 靛藍緊身忍衣雙腿（#3b5998）＋小腿古銅金護甲（#a16207 / #eab308）
+  ctx.fillStyle = "#3b5998"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.8;
+  roundRect(-11.2, 9 + stepY, 6.8, 12.5, 2.8); ctx.fill(); ctx.stroke();
+  roundRect(4.4, 9 - stepY, 6.8, 12.5, 2.8); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#a16207"; ctx.strokeStyle = "#eab308"; ctx.lineWidth = 1.3;
+  roundRect(-11.2, 13.2 + stepY, 6.8, 6.2, 1.8); ctx.fill(); ctx.stroke();
+  roundRect(4.4, 13.2 - stepY, 6.8, 6.2, 1.8); ctx.fill(); ctx.stroke();
+
+  // 3. 纖細靛藍緊身忍衣＋淺銀灰胸腹（#cbd5e1）＋暗紅紋章（#b91c1c）
+  var suitG = ctx.createLinearGradient(-11.5, -8, 11.5, 12);
+  suitG.addColorStop(0, "#4f72b8");
+  suitG.addColorStop(0.55, "#3b5998");
+  suitG.addColorStop(1, "#1e3a5f");
+  ctx.fillStyle = suitG; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2.2;
+  roundRect(-11.5, -7.5, 23, 18.5, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#cbd5e1";
+  roundRect(-6.8, -5.5, 13.6, 14.5, 4); ctx.fill();
+  ctx.fillStyle = "#b91c1c";
+  ctx.beginPath(); ctx.moveTo(0, -4.5); ctx.lineTo(4.2, -0.5); ctx.lineTo(0, 3.5); ctx.lineTo(-4.2, -0.5); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#eab308"; ctx.lineWidth = 1.2; ctx.stroke();
+
+  // 肩部古銅金護甲（#a16207 / #eab308）
+  ctx.fillStyle = "#a16207"; ctx.strokeStyle = "#eab308"; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.ellipse(-11.2, -6, 5.2, 3.8, -0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(11.2, -6, 5.2, 3.8, 0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // 左手白繃帶（#cbd5e1 / #f8fafc）
+  ctx.fillStyle = "#3b5998"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.ellipse(-13.5, 2 + swing * 2, 4.2, 7.2, 0.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#cbd5e1";
+  ctx.fillRect(-16.2, 3 + swing * 2, 5.4, 4.0);
+  ctx.restore();
+
+  // 4. 頭部 icon
+  drawSmashHeadIcon(h, sp, now, { cy: -17, boxD: 28, lead: 2.5, faceSign: faceSign });
+
+  // 5. 纏白繃帶的右手＋銀藍微光飛針（Q 施放帶銀白扇形針影）
+  var throwing = qFlash || atkPulse > 0.05;
+  ctx.save();
+  if (throwing) {
+    ctx.translate(faceSign * 11, -1);
+    ctx.rotate(wAng);
+    if (Math.cos(wAng) < 0) ctx.scale(1, -1);
+    ctx.translate(4 + atkPulse * 7, 0);
+  } else {
+    ctx.translate(faceSign * 13, 2 - swing * 2);
+    ctx.rotate(faceSign * 0.25);
+  }
+  ctx.fillStyle = "#3b5998"; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.ellipse(3, 0, 6.2, 3.6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#cbd5e1";
+  ctx.fillRect(2, -3.0, 5.2, 6.0);
+  ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 1.8; ctx.lineCap = "round";
+  [-0.22, 0, 0.22].forEach(function (na) {
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(8 + Math.cos(na) * 13, Math.sin(na) * 13);
+    ctx.stroke();
+  });
+  if (qFlash) {
+    ctx.strokeStyle = "rgba(224,242,254,.92)"; ctx.lineWidth = 3.0;
+    ctx.beginPath(); ctx.arc(8, 0, 24, -0.55, 0.55); ctx.stroke();
+    ctx.strokeStyle = "rgba(56,189,248,.75)"; ctx.lineWidth = 1.9;
+    [-0.38, -0.13, 0.13, 0.38].forEach(function (fa) {
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(12 + Math.cos(fa) * 26, Math.sin(fa) * 26);
+      ctx.stroke();
+    });
+  }
+  ctx.restore();
+
+  drawSmashBodyFlash(h, 22);
 }
 
 function drawHeroProp(h, propCfg, isBack, now) {
@@ -1159,6 +1932,12 @@ function drawHeroProp(h, propCfg, isBack, now) {
 }
 
 function drawHeroToken(h, sp, now) {
+  if (!sp || !sp.canvas) { drawHeroVectorBody(h, TEAM[h.team] || TEAM.blue, now); return; }
+  if (h.archetype === "kong") { drawKongModel(h, sp, now); return; }
+  if (h.archetype === "peach") { drawPeachModel(h, sp, now); return; }
+  if (h.archetype === "samus") { drawSamusModel(h, sp, now); return; }
+  if (h.archetype === "fox") { drawFoxModel(h, sp, now); return; }
+  if (h.archetype === "sheik") { drawSheikModel(h, sp, now); return; }
   var cy = -4;
   var tokenR = (h.archetype === "tank" || h.archetype === "kong") ? 27 : 25;
   var propsCfg = HERO_PROPS_CONFIG[h.archetype];
@@ -1544,7 +2323,7 @@ function drawHeroVectorBody(h, col, now) {
     // 座標以約 250 rad/s 狂轉造成超快抖動；改戰局時間低頻正弦
     // 4.0 rad/s（約 0.64Hz）、擺幅 5px、相位僅依隊伍固定偏移，
     // 站立/走動/W 殘影/LOW_FX 皆平滑不綁幀率與速度
-    var tailSway = Math.sin(G.time * 4.0 + (h.team === "red" ? 2.1 : 0)) * 5;
+    var tailSway = Math.sin(((typeof G !== "undefined" && G) ? (G.time || 0) : (now || 0) * 0.001) * 4.0 + (h.team === "red" ? 2.1 : 0)) * 5;
     ctx.fillStyle = "#ea580c";
     ctx.beginPath();
     ctx.ellipse(-fx * 30 - fy * tailSway, -fy * 30 + fx * tailSway + 10,
@@ -2485,26 +3264,34 @@ function drawHero(h, now) {
     ctx.fillStyle = "rgba(190,225,255,.16)";
     ctx.beginPath(); ctx.arc(h.x, h.y - 8, 38, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
-  // 任務三十二火狐 E 反射罩：旋轉六角能量罩（護盾破了加成期間仍顯示）
+  // 任務三十二火狐 E 反射罩：半透明亮藍色六角形科技力場盾（護盾破了加成期間仍顯示）
   if (h.archetype === "fox" && G.time < (h.foxShieldUntil || 0)) {
-    var hexRot = now / 420;
+    var hexRot = now / 460;
     ctx.save();
     ctx.shadowColor = "#38bdf8"; ctx.shadowBlur = LOW_FX ? 0 : 16;
-    ctx.fillStyle = "rgba(56,189,248,.13)";
-    ctx.strokeStyle = "rgba(56,189,248,.95)"; ctx.lineWidth = 3.5;
+    ctx.fillStyle = "rgba(56,189,248,.16)";
+    ctx.strokeStyle = "rgba(125,211,252,.95)"; ctx.lineWidth = 3.2;
     ctx.beginPath();
     for (var hi = 0; hi < 6; hi++) {
       var ha = hexRot + hi * Math.PI / 3;
-      var hx2 = h.x + Math.cos(ha) * 46, hy2 = h.y - 8 + Math.sin(ha) * 46;
+      var hx2 = h.x + Math.cos(ha) * 44, hy2 = h.y - 6 + Math.sin(ha) * 44;
       if (hi === 0) ctx.moveTo(hx2, hy2); else ctx.lineTo(hx2, hy2);
     }
     ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = "rgba(251,146,60,.75)"; ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(224,242,254,.55)"; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (var hk = 0; hk < 6; hk++) {
+      var hc = hexRot + hk * Math.PI / 3;
+      ctx.moveTo(h.x, h.y - 6);
+      ctx.lineTo(h.x + Math.cos(hc) * 44, h.y - 6 + Math.sin(hc) * 44);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(56,189,248,.78)"; ctx.lineWidth = 2.0;
     ctx.beginPath();
     for (var hj = 0; hj < 6; hj++) {
       var hb = -hexRot * 0.7 + hj * Math.PI / 3 + Math.PI / 6;
-      var hx3 = h.x + Math.cos(hb) * 39, hy3 = h.y - 8 + Math.sin(hb) * 39;
+      var hx3 = h.x + Math.cos(hb) * 34, hy3 = h.y - 6 + Math.sin(hb) * 34;
       if (hj === 0) ctx.moveTo(hx3, hy3); else ctx.lineTo(hx3, hy3);
     }
     ctx.closePath(); ctx.stroke();
@@ -3416,30 +4203,48 @@ function render(now) {
       ctx.restore(); ctx.globalAlpha = 1;
     } else if (a.kind === "heroAfterimage") {
       var haiP = clamp(a.t / a.dur, 0, 1);
-      var asp = a.archetype ? getHeroSprite(a.archetype) : null;
-      if (asp) {
-        var ar = (a.archetype === "tank" || a.archetype === "kong") ? 27 : 25;
-        var abox = ar * 2.18;
-        var asc = Math.min(abox / asp.w, abox / asp.h);
-        var adw = asp.w * asc, adh = asp.h * asc;
+      if (a.archetype === "samus") {
+        // 薩姆斯 W 位移：發光橘黃色變形球殘影
         ctx.save();
         ctx.translate(a.x, a.y - 4);
-        ctx.globalAlpha = 0.42 * (1 - haiP);
-        ctx.drawImage(asp.flashCanvas || asp.canvas, -adw / 2, -adh / 2, adw, adh);
+        ctx.globalAlpha = 0.72 * (1 - haiP);
+        var mbG = ctx.createRadialGradient(-4, -4, 2, 0, 0, 16);
+        mbG.addColorStop(0, "#fef08a");
+        mbG.addColorStop(0.55, "#f97316");
+        mbG.addColorStop(1, "#9a3412");
+        ctx.fillStyle = mbG;
+        ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.arc(0, 0, 11, -0.4 + haiP * 2.2, 2.2 + haiP * 2.2); ctx.stroke();
         ctx.restore();
         ctx.globalAlpha = 1;
       } else {
-        var haiCol = a.color || TEAM[a.team].main;
-        ctx.save();
-        ctx.translate(a.x, a.y - 6); ctx.rotate(a.angle || 0);
-        ctx.globalAlpha = 0.48 * (1 - haiP);
-        ctx.fillStyle = haiCol;
-        ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(9, -12, 10.5, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.stroke();
-        ctx.restore();
-        ctx.globalAlpha = 1;
+        var asp = a.archetype ? getHeroSprite(a.archetype) : null;
+        if (asp) {
+          var ar = (a.archetype === "tank" || a.archetype === "kong") ? 27 : 25;
+          var abox = ar * 2.18;
+          var asc = Math.min(abox / asp.w, abox / asp.h);
+          var adw = asp.w * asc, adh = asp.h * asc;
+          ctx.save();
+          ctx.translate(a.x, a.y - 4);
+          ctx.globalAlpha = 0.42 * (1 - haiP);
+          ctx.drawImage(asp.flashCanvas || asp.canvas, -adw / 2, -adh / 2, adw, adh);
+          ctx.restore();
+          ctx.globalAlpha = 1;
+        } else {
+          var haiCol = a.color || TEAM[a.team].main;
+          ctx.save();
+          ctx.translate(a.x, a.y - 6); ctx.rotate(a.angle || 0);
+          ctx.globalAlpha = 0.48 * (1 - haiP);
+          ctx.fillStyle = haiCol;
+          ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(9, -12, 10.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+          ctx.globalAlpha = 1;
+        }
       }
     } else if (a.kind === "ring") {
       var rp = clamp(a.t / a.dur, 0, 1);
