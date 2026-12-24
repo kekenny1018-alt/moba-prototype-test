@@ -1627,6 +1627,41 @@
     border-color: rgba(251,191,36,.46);
     background: linear-gradient(135deg, rgba(245,158,11,.16), rgba(30,58,95,.55));
   }
+  .home-changelog-btn {
+    border-color: rgba(96,165,250,.46);
+    background: linear-gradient(135deg, rgba(56,189,248,.16), rgba(30,58,95,.55));
+  }
+  .cl-release {
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(125,190,255,.26);
+    background: rgba(255,255,255,.04);
+  }
+  .cl-release:last-child { margin-bottom: 0; }
+  .cl-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .cl-ver {
+    font-size: 18px;
+    font-weight: 900;
+    color: #fff;
+    letter-spacing: .04em;
+  }
+  .cl-tag {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: #bae6fd;
+    background: rgba(56,189,248,.2);
+    border: 1px solid rgba(56,189,248,.45);
+  }
+  .cl-release h3 { margin: 10px 0 4px; }
+  .cl-release ul { margin: 0; padding-left: 18px; }
   .hsb-ico { font-size: 22px; flex: 0 0 auto; }
   .hsb-txt { display: flex; flex-direction: column; min-width: 0; }
   .hsb-txt strong { font-size: 14px; font-weight: 900; color: #fff; }

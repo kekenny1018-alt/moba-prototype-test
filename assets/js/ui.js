@@ -1306,6 +1306,7 @@ function initFloatingJoystickEvents(stage) {
     if (JOY_MODE !== "floating") return;
     if (e.pointerType !== "touch" && e.pointerType !== "pen") return;
     if (!G || G.mode !== "playing") return;
+    if (G.player && !G.player.alive) return;   // 死亡期間由畫布拖曳自由移動鏡頭
     if (joyTouchId !== null) return;   // 左手已在控搖桿，右手去按技能/普攻
     if (isBlockedForFloatingJoy(e.target)) return;
     var pt = toStagePoint(e.clientX, e.clientY);
@@ -1603,12 +1604,54 @@ document.querySelectorAll(".skillBtn").forEach(function (btn) {
   ab.addEventListener("touchcancel", function () { attackPressed = false; }, { passive: true });
   ab.addEventListener("blur", function () { attackPressed = false; input.atkMode = 0; });
 });
+function isDeathCamDragAllowed() {
+  return !!(G && G.mode === "playing" && G.player && !G.player.alive &&
+    typeof deathCam !== "undefined" && (!minimapPreview || !minimapPreview.active));
+}
 cv.addEventListener("pointermove", function (e) {
+  if (typeof deathCam !== "undefined" && deathCam.dragging && e.pointerId === deathCam.pointerId) {
+    if (!G || G.mode !== "playing" || !G.player || G.player.alive) {
+      if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
+      return;
+    }
+    e.preventDefault();
+    var dsp = toStagePoint(e.clientX, e.clientY);
+    var dx = dsp.x - deathCam.lastX, dy = dsp.y - deathCam.lastY;
+    deathCam.lastX = dsp.x; deathCam.lastY = dsp.y;
+    var sc = Math.max(0.1, viewScale());
+    var cl = (typeof clampCamCoord === "function")
+      ? clampCamCoord(deathCam.x - dx / sc, deathCam.y - dy / sc)
+      : { x: deathCam.x - dx / sc, y: deathCam.y - dy / sc };
+    deathCam.x = cl.x; deathCam.y = cl.y;
+    G.cam.x = cl.x; G.cam.y = cl.y;
+    return;
+  }
   if (e.pointerType !== "mouse") return;
   var sp = toStagePoint(e.clientX, e.clientY);
   input.mouseX = sp.x; input.mouseY = sp.y; input.mouseActive = true;
 });
 cv.addEventListener("pointerdown", function (e) {
+  if (isDeathCamDragAllowed()) {
+    var canBtn = (e.pointerType === "touch" || e.pointerType === "pen") || e.button === 0 || e.button === 2;
+    if (!canBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!deathCam.active) {
+      var cl0 = (typeof clampCamCoord === "function")
+        ? clampCamCoord(G.player.x, G.player.y)
+        : { x: G.player.x, y: G.player.y };
+      deathCam.active = true;
+      deathCam.x = cl0.x;
+      deathCam.y = cl0.y;
+    }
+    var dsp0 = toStagePoint(e.clientX, e.clientY);
+    deathCam.dragging = true;
+    deathCam.pointerId = e.pointerId;
+    deathCam.lastX = dsp0.x;
+    deathCam.lastY = dsp0.y;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    return;
+  }
   if (e.pointerType !== "mouse" || e.button !== 0) return;
   var sp = toStagePoint(e.clientX, e.clientY);
   input.mouseX = sp.x; input.mouseY = sp.y; input.mouseActive = true;
@@ -1621,7 +1664,17 @@ cv.addEventListener("pointerdown", function (e) {
     input.atkTapPending = false;
   }
 });
+function onDeathCamDragEnd(e) {
+  if (typeof deathCam !== "undefined" && deathCam.dragging &&
+      (e.pointerId == null || e.pointerId === deathCam.pointerId)) {
+    if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
+  }
+}
+cv.addEventListener("pointerup", onDeathCamDragEnd);
+cv.addEventListener("pointercancel", onDeathCamDragEnd);
+cv.addEventListener("lostpointercapture", onDeathCamDragEnd);
 window.addEventListener("pointerup", function (e) {
+  onDeathCamDragEnd(e);
   if (e.pointerType === "mouse" && !input.keys["Space"]) {
     input.atkHeld = attackPressed = false;
   }
@@ -1677,6 +1730,9 @@ window.addEventListener("keydown", function (e) {
     if (e.code === "Escape") closeMatchInfo();
   } else if (G.mode === "ended" && e.code === "Enter") {
     restartGame();
+  } else if (G.mode === "menu" && e.code === "Escape") {
+    if ($("changelogOverlay") && $("changelogOverlay").classList.contains("show")) $("changelogOverlay").classList.remove("show");
+    else if ($("homeHelpOverlay") && $("homeHelpOverlay").classList.contains("show")) $("homeHelpOverlay").classList.remove("show");
   }
 });
 window.addEventListener("keyup", function (e) {
@@ -1692,6 +1748,7 @@ window.addEventListener("blur", function () {
   input.keys = {}; input.atkHeld = attackPressed = false; input.atkTapPending = false; input.atkMode = 0;
   if (!isOnlineLockstep() && G && G.player && typeof clearAtkChase === "function") clearAtkChase(G.player);
   endAim(false); resetFloatingJoy(); resetMinimapPreview();
+  if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
 });
 document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
 document.addEventListener("dblclick", function (e) { e.preventDefault(); });
@@ -1994,6 +2051,94 @@ if ($("btnHomeTrain")) {
 if ($("btnModeOnline")) {
   $("btnModeOnline").addEventListener("click", function () { showMenuView("room"); });
 }
+var CHANGELOG = [
+  {
+    version: "v1.1.1",
+    tag: "最新版本",
+    sections: [
+      {
+        heading: "系統修正與平衡",
+        items: [
+          "修復 2v2 推薦出裝誤抓隊友當克制目標的問題。",
+          "修復無歸屬擊殺與拆塔獎勵固定給 0 號位的問題，改為平分給全隊。",
+          "新增技能加點防呆：Lv 3 前三招必全開、大招設有必點等級底線。",
+          "新增掉兵保底金錢：非英雄擊殺小兵時，範圍內敵方英雄可平分 75% 金錢。",
+          "英雄復活時間全面下調至原本 60%（11 分半約 24 秒、上限約 25.2 秒；訓練場維持 1.5 秒）。",
+          "英雄微調：調整薩姆斯 R 轉速／Q 蓄力／W 引信，以及莉安格被動疊 AP 數值。"
+        ]
+      },
+      {
+        heading: "角色、視覺與特效",
+        items: [
+          "5 隻大亂鬥角色（森喜鋼、碧姬、薩姆斯、火狐、希克）向量身體重製，並移除希克手中飛針。",
+          "清理全角色技能／被動／裝備觸發名稱的浮動字樣。",
+          "草叢升級為 2.5D 立體尖葉層次風格（不影響視野判定）。",
+          "新增小兵掉武器倒下淡出、野怪倒下淡出、防禦塔裂塊掉落淡出、英雄大亂鬥 KO 風格光柱死亡特效。"
+        ]
+      },
+      {
+        heading: "鏡頭與介面體驗",
+        items: [
+          "死亡期間鏡頭停留在死亡地點，支援滑鼠／觸控拖曳查看全圖戰況，復活自動拉回。",
+          "主畫面新增「版本更新內容」查詢按鈕。"
+        ]
+      }
+    ]
+  }
+];
+
+function renderChangelog() {
+  var body = $("changelogBody");
+  if (!body) return;
+  body.innerHTML = "";
+  for (var i = 0; i < CHANGELOG.length; i++) {
+    var rel = CHANGELOG[i];
+    var box = document.createElement("div");
+    box.className = "cl-release";
+    var head = document.createElement("div");
+    head.className = "cl-head";
+    var ver = document.createElement("span");
+    ver.className = "cl-ver";
+    ver.textContent = rel.version;
+    head.appendChild(ver);
+    if (rel.tag) {
+      var tag = document.createElement("span");
+      tag.className = "cl-tag";
+      tag.textContent = rel.tag;
+      head.appendChild(tag);
+    }
+    box.appendChild(head);
+    for (var s = 0; s < rel.sections.length; s++) {
+      var sec = rel.sections[s];
+      var h3 = document.createElement("h3");
+      h3.textContent = sec.heading;
+      box.appendChild(h3);
+      var ul = document.createElement("ul");
+      for (var j = 0; j < sec.items.length; j++) {
+        var li = document.createElement("li");
+        li.textContent = sec.items[j];
+        ul.appendChild(li);
+      }
+      box.appendChild(ul);
+    }
+    body.appendChild(box);
+  }
+}
+
+if ($("btnHomeChangelog")) {
+  $("btnHomeChangelog").addEventListener("click", function () {
+    renderChangelog();
+    if ($("changelogOverlay")) {
+      $("changelogOverlay").classList.add("show");
+      if ($("changelogBody")) $("changelogBody").scrollTop = 0;
+    }
+  });
+}
+if ($("changelogOverlay")) {
+  $("changelogOverlay").addEventListener("click", function (e) {
+    if (e.target === $("changelogOverlay")) $("changelogOverlay").classList.remove("show");
+  });
+}
 if ($("btnHomeHelp")) {
   $("btnHomeHelp").addEventListener("click", function () {
     if ($("homeHelpOverlay")) $("homeHelpOverlay").classList.add("show");
@@ -2059,7 +2204,7 @@ function updateSkillButtons(archId) {
   $("atkIcon").textContent = { ranged: "🏹", melee: "🗡️", mage: "✨", tank: "🪝", assassin: "⚔️", kong: "🦍", peach: "👑", samus: "🔫", fox: "🦊", sheik: "🥷" }[archId] || "⚔️";
 }
 function hideOverlays(keepMenu) {
-  ["menuOverlay", "homeHelpOverlay", "pauseOverlay", "shopOverlay", "endOverlay", "trainOverlay", "matchInfoOverlay", "vsOverlay"].forEach(function (id) {
+  ["menuOverlay", "homeHelpOverlay", "changelogOverlay", "pauseOverlay", "shopOverlay", "endOverlay", "trainOverlay", "matchInfoOverlay", "vsOverlay"].forEach(function (id) {
     if (keepMenu && id === "menuOverlay") return;
     if ($(id)) $(id).classList.remove("show", "vs-in", "vs-out");
   });
@@ -2162,6 +2307,7 @@ function startGame(diffKey, heroId, aiHeroId, modeKey) {
   input.atkHeld = attackPressed = false;
   resetFloatingJoy();
   resetMinimapPreview();
+  if (typeof resetDeathCam === "function") resetDeathCam();
   $("feed").innerHTML = "";
   resetKillBanner();
   scoreSig = ""; goldPrev = -1; statusSig = "";   // 任務十六/二十五：比分/金錢/狀態列髒檢查重置
@@ -2234,6 +2380,7 @@ function startOnlineGame(matchConfigOrTeam, blueArch, redArch, seed) {
   input.atkTapPending = false;
   resetFloatingJoy();
   resetMinimapPreview();
+  if (typeof resetDeathCam === "function") resetDeathCam();
   $("feed").innerHTML = "";
   resetKillBanner();
   scoreSig = ""; goldPrev = -1; statusSig = ""; skillRankSig = ""; lastRecSig = ""; netBadgeSig = ""; respawnBarSig = "";
@@ -2269,6 +2416,7 @@ function toMenu(skipNetLeave) {
   input.atkHeld = attackPressed = false;
   resetFloatingJoy();
   resetMinimapPreview();
+  if (typeof resetDeathCam === "function") resetDeathCam();
   hideOverlays();
   lastRecSig = "";
   updateSkillButtons(selectedHero);
@@ -3025,6 +3173,7 @@ document.querySelectorAll("[data-close]").forEach(function (btn) {
     else if (t === "train") closeTrain();
     else if (t === "info") closeMatchInfo();
     else if (t === "homeHelp" && $("homeHelpOverlay")) $("homeHelpOverlay").classList.remove("show");
+    else if (t === "changelog" && $("changelogOverlay")) $("changelogOverlay").classList.remove("show");
   });
 });
 

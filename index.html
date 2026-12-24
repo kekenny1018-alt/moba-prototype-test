@@ -57,7 +57,7 @@
 <!-- 任務五十七：記分板下方雙方復活倒數列 -->
 <div id="respawnBar" class="hidden" aria-live="polite" aria-label="雙方復活倒數"></div>
 <!-- 任務四十四：頂欄旁極小淡字版本標記（不佔點擊），真機截圖確認非舊快取 -->
-<span id="versionTag" aria-hidden="true">v1.2 (任務 5)</span>
+<span id="versionTag" aria-hidden="true">v1.1.1</span>
 <!-- 任務五十五：線上 1v1 連線狀態 / Ping 指示 -->
 <div id="netHudBadge" class="hidden" aria-live="polite"></div>
 <!-- 任務二十五：三鍵上方狀態圖示列（pointer-events none） -->
@@ -172,11 +172,15 @@
       <div class="home-grid">
         <div class="home-left">
           <div class="home-brand">
-            <div class="home-badge">1v1 戰術推塔 · v1.2 (任務 5)</div>
+            <div class="home-badge">1v1 戰術推塔 · v1.1.1</div>
             <h1><span class="blue">蒼藍</span> <span class="vs-gold">VS</span> <span class="red">緋紅</span></h1>
             <p class="home-sub">斜向單線對決：拆掉敵方兩座防禦塔並摧毀主堡獲勝。支援 10 位英雄、紅藍 Buff 野區、傳說風格商店與線上 30Hz 幀同步對戰。</p>
           </div>
           <div class="home-actions">
+            <button type="button" class="home-side-btn home-changelog-btn" id="btnHomeChangelog">
+              <span class="hsb-ico">📝</span>
+              <span class="hsb-txt"><strong>版本更新內容</strong><small>查看各版本改動與平衡調整</small></span>
+            </button>
             <button type="button" class="home-side-btn home-train-btn" id="btnHomeTrain">
               <span class="hsb-ico">🎯</span>
               <span class="hsb-txt"><strong>訓練場</strong><small>自由調等、冷卻、金錢與木樁</small></span>
@@ -387,6 +391,17 @@
         <li><b>裝備池</b>：物理 14、魔攻 9、防禦 7、鞋 5 共 35 件大裝＋散件，最多 6 格、支持賣裝（70% 退還），同名唯一被動僅生效一次。</li>
       </ul>
     </div>
+  </div>
+</div>
+
+<!-- 版本更新內容彈窗（最新置頂，支援捲動） -->
+<div class="overlay" id="changelogOverlay">
+  <div class="panel modalPanel">
+    <div class="panel-head">
+      <h2>📝 版本更新內容</h2>
+      <button type="button" class="modal-close-btn" data-close="changelog" aria-label="關閉">✕</button>
+    </div>
+    <div class="panel-body" id="changelogBody"></div>
   </div>
 </div>
 

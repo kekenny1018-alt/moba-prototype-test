@@ -1022,6 +1022,7 @@ function killUnit(target, source, opts) {
   addParticles(target.x, target.y, target.kind === "hero" ? 42 : 18, col, 210, 0.8, 5);
 
   if (target.kind === "monster") {
+    if (typeof spawnDeathFx === "function") spawnDeathFx("monster", target);
     if (target.isEpic && typeof onEpicMonsterKilled === "function") {
       onEpicMonsterKilled(target, source);
     } else {

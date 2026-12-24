@@ -1,11 +1,41 @@
 "use strict";
 /* assets/js/render.js — 任務二十三純搬家拆分（原 index.html 單檔逐字搬移，零數值/邏輯修改）
    職責：MAP_CACHE/decor/地圖繪製/updateCamera/血條/drawStructure/Minion/Monster/Hero/瞄準/小地圖/render */
+var deathCam = {
+  active: false,
+  dragging: false,
+  pointerId: null,
+  lastX: 0, lastY: 0,
+  x: 0, y: 0,
+  gameRef: null
+};
+function clampCamCoord(x, y) {
+  var s = viewScale();
+  var halfW = VW / 2 / s, halfH = VH / 2 / s;
+  return {
+    x: halfW * 2 >= WORLD.w ? WORLD.w / 2 : clamp(x, halfW - 60, WORLD.w - halfW + 60),
+    y: halfH * 2 >= WORLD.h ? WORLD.h / 2 : clamp(y, halfH - 40, WORLD.h - halfH + 40)
+  };
+}
+function resetDeathCam() {
+  deathCam.active = false;
+  deathCam.dragging = false;
+  deathCam.pointerId = null;
+}
+function stopDeathCamDrag() {
+  deathCam.dragging = false;
+  deathCam.pointerId = null;
+}
 function updateCamera(dt) {
+  if (deathCam.gameRef !== G) { resetDeathCam(); deathCam.gameRef = G; }
   var p = G.player;
   var tx = p.x, ty = p.y;
   var instantSnap = false;
-  if (G.mode === "menu") { var mp0 = lanePoint(LANE.midS + Math.sin(performance.now() / 5200) * 520, 0); tx = mp0.x; ty = mp0.y; }   // 選單沿斜向主軸平移（不偏移）
+  if (G.mode === "menu") {
+    resetDeathCam();
+    var mp0 = lanePoint(LANE.midS + Math.sin(performance.now() / 5200) * 520, 0);
+    tx = mp0.x; ty = mp0.y;
+  }   // 選單沿斜向主軸平移（不偏移）
   // v1.1-h：按住／拖曳小地圖直接瞬切至目標座標，放開瞬回原視角（不中斷操作）
   else if (typeof minimapPreview !== "undefined" && minimapPreview && minimapPreview.active) {
     tx = clamp(minimapPreview.x, 0, WORLD.w);
@@ -18,8 +48,26 @@ function updateCamera(dt) {
     tx = clamp(aiming.aim.x, 0, WORLD.w);
     ty = clamp(aiming.aim.y, 0, WORLD.h);
   }
-  else if (!p.alive) { var n = nexusOf((p && p.team) || "blue"); tx = n.x; ty = n.y; }   // 死亡看己方主堡（不偏移）
+  else if (p && !p.alive) {
+    // v1.2 任務 6：死亡時停留在死亡點，允許玩家拖曳平移鏡頭查看全圖
+    if (!deathCam.active) {
+      var clD = clampCamCoord(p.x, p.y);
+      deathCam.active = true;
+      deathCam.dragging = false;
+      deathCam.pointerId = null;
+      deathCam.x = clD.x;
+      deathCam.y = clD.y;
+    }
+    tx = deathCam.x;
+    ty = deathCam.y;
+    if (deathCam.dragging) instantSnap = true;
+  }
   else {
+    // 復活瞬間清除死亡拖曳偏移並立即拉回跟隨玩家
+    if (deathCam.active) {
+      resetDeathCam();
+      instantSnap = true;
+    }
     // 任務十六：正常跟隨存活玩家時相機目標上移 5.5% VH，角色畫面下移約 5.5% VH，
     // 上方/敵方視野多一點；lerp 與下方 WORLD 邊界夾制照常，泉水不露黑邊
     var camOffsetY = (VH / viewScale()) * 0.055;
@@ -37,10 +85,9 @@ function updateCamera(dt) {
     G.cam.x += (tx - G.cam.x) * k;
     G.cam.y += (ty - G.cam.y) * k;
   }
-  var s = viewScale();
-  var halfW = VW / 2 / s, halfH = VH / 2 / s;
-  G.cam.x = halfW * 2 >= WORLD.w ? WORLD.w / 2 : clamp(G.cam.x, halfW - 60, WORLD.w - halfW + 60);
-  G.cam.y = halfH * 2 >= WORLD.h ? WORLD.h / 2 : clamp(G.cam.y, halfH - 40, WORLD.h - halfH + 40);
+  var cl = clampCamCoord(G.cam.x, G.cam.y);
+  G.cam.x = cl.x;
+  G.cam.y = cl.y;
 }
 
 /* ---------- 繪圖 ---------- */
@@ -826,7 +873,7 @@ var HERO_KO_THEMES = {
   melee:    { outer: "#2563eb", mid: "#93c5fd", glow: "#3b82f6", spark: "#ffffff" },
   assassin: { outer: "#7c3aed", mid: "#f43f5e", glow: "#a855f7", spark: "#fda4af" }
 };
-var DEATH_FX = { minions: [], towers: [], heroes: [], gameRef: null, lastNow: 0, seq: 0 };
+var DEATH_FX = { minions: [], monsters: [], towers: [], heroes: [], gameRef: null, lastNow: 0, seq: 0 };
 
 function deathFxRand() {
   DEATH_FX.seq = (Math.imul(DEATH_FX.seq + 1, 1664525) + 1013904223) >>> 0;
@@ -836,6 +883,7 @@ function deathFxRand() {
 function resetDeathFxIfNeeded() {
   if (DEATH_FX.gameRef !== G) {
     DEATH_FX.minions = [];
+    DEATH_FX.monsters = [];
     DEATH_FX.towers = [];
     DEATH_FX.heroes = [];
     DEATH_FX.gameRef = G;
@@ -924,6 +972,25 @@ function spawnDeathFx(kind, target) {
       baseW: 34, peakH: 165,
       sparks: sparks
     });
+  } else if (kind === "monster") {
+    if (DEATH_FX.monsters.length >= 12) DEATH_FX.monsters.shift();
+    var isEpic = !!target.isEpic;
+    var ct = target.campType || "blue";
+    var mFallDir = Math.cos(target.facing || 0) >= 0 ? -1 : 1;
+    DEATH_FX.monsters.push({
+      x: target.x,
+      y: target.y,
+      r: target.r || (isEpic ? 44 : (ct === "small" ? 21 : 30)),
+      campType: ct,
+      isEpic: isEpic,
+      fallDir: mFallDir,
+      t: 0,
+      fallDur: isEpic ? 0.34 : 0.26,
+      restEnd: isEpic ? 1.44 : 0.98,
+      dur: isEpic ? 1.85 : 1.30,
+      dustSpawned: false,
+      dusts: []
+    });
   }
 }
 
@@ -997,6 +1064,143 @@ function updateDeathFx(now) {
   for (var hi = DEATH_FX.heroes.length - 1; hi >= 0; hi--) {
     DEATH_FX.heroes[hi].t += dt;
     if (DEATH_FX.heroes[hi].t >= DEATH_FX.heroes[hi].dur) DEATH_FX.heroes.splice(hi, 1);
+  }
+
+  // 野怪死亡倒地淡出（史詩巨龍補落地塵煙）
+  for (var mi = DEATH_FX.monsters.length - 1; mi >= 0; mi--) {
+    var monFx = DEATH_FX.monsters[mi];
+    monFx.t += dt;
+    if (monFx.isEpic && !monFx.dustSpawned && monFx.t >= 0.28) {
+      monFx.dustSpawned = true;
+      for (var di = 0; di < 7; di++) {
+        var da = (di / 7) * Math.PI * 2 + (deathFxRand() - 0.5) * 0.4;
+        var dsp = 34 + deathFxRand() * 44;
+        monFx.dusts.push({
+          x: monFx.x + monFx.fallDir * 14 + Math.cos(da) * 18,
+          y: monFx.y + 22 + Math.sin(da) * 7,
+          vx: Math.cos(da) * dsp,
+          vy: Math.sin(da) * dsp * 0.35 - 12,
+          r: 7 + deathFxRand() * 6,
+          life: 0.55 + deathFxRand() * 0.2,
+          maxLife: 0.75
+        });
+      }
+    }
+    for (var dj = monFx.dusts.length - 1; dj >= 0; dj--) {
+      var dp = monFx.dusts[dj];
+      dp.life -= dt;
+      dp.x += dp.vx * dt;
+      dp.y += dp.vy * dt;
+      dp.vx *= 0.9;
+      dp.vy *= 0.9;
+      dp.r += 20 * dt;
+      if (dp.life <= 0) monFx.dusts.splice(dj, 1);
+    }
+    if (monFx.t >= monFx.dur) DEATH_FX.monsters.splice(mi, 1);
+  }
+}
+
+function drawMonsterDeathFx(localTeam) {
+  for (var i = 0; i < DEATH_FX.monsters.length; i++) {
+    var mf = DEATH_FX.monsters[i];
+    if (typeof isPointVisibleToTeam === "function" && !isPointVisibleToTeam(localTeam, mf.x, mf.y)) continue;
+    var alpha = mf.t <= mf.restEnd ? 1 : clamp(1 - (mf.t - mf.restEnd) / Math.max(0.05, mf.dur - mf.restEnd), 0, 1);
+    if (alpha <= 0.01) continue;
+    var fallP = clamp(mf.t / Math.max(0.05, mf.fallDur), 0, 1);
+    var eased = 1 - Math.pow(1 - fallP, 2);
+    var bStart = mf.fallDur * 0.75, bSpan = mf.fallDur * 0.5;
+    var bounce = (mf.t > bStart && mf.t < bStart + bSpan)
+      ? Math.sin(((mf.t - bStart) / bSpan) * Math.PI) * (mf.isEpic ? 0.11 : 0.14)
+      : 0;
+    var tilt = mf.fallDir * (eased * Math.PI * 0.47 - bounce);
+    var isSmall = !mf.isEpic && mf.campType === "small";
+    var isRed = !mf.isEpic && mf.campType === "red";
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // 倒地陰影
+    ctx.fillStyle = "rgba(0,0,0,.28)";
+    ctx.beginPath();
+    ctx.ellipse(mf.x + mf.fallDir * (mf.isEpic ? 18 : 10) * eased, mf.y + mf.r * 0.72,
+      mf.r * 1.25, mf.r * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 史詩巨龍落地塵煙（在倒下身體下方略為擴散）
+    if (mf.isEpic && mf.dusts.length > 0) {
+      for (var di = 0; di < mf.dusts.length; di++) {
+        var dp = mf.dusts[di];
+        var dA = clamp(dp.life / dp.maxLife, 0, 1) * 0.55 * alpha;
+        ctx.fillStyle = "rgba(214,204,186," + dA.toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.ellipse(dp.x, dp.y, dp.r * 1.25, dp.r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 傾倒旋轉本體
+    ctx.save();
+    ctx.translate(mf.x, mf.y + mf.r * 0.55);
+    ctx.rotate(tilt);
+    ctx.translate(0, -mf.r * 0.55);
+
+    if (mf.isEpic) {
+      // 史詩巨龍（翅膀＋圓軀＋結晶龍角＋金晶核心）
+      ctx.fillStyle = "#581c87"; ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(-18, -6); ctx.lineTo(-64, -22); ctx.lineTo(-52, 12); ctx.lineTo(-24, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(18, -6); ctx.lineTo(64, -22); ctx.lineTo(52, 12); ctx.lineTo(24, 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+      var eg = ctx.createRadialGradient(-12, -20, 8, 0, 0, 50);
+      eg.addColorStop(0, "#d6b86c"); eg.addColorStop(0.5, "#92400e"); eg.addColorStop(1, "#2e1065");
+      ctx.fillStyle = eg;
+      ctx.beginPath(); ctx.arc(0, 0, 44, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(254,240,138,.65)"; ctx.lineWidth = 2.8; ctx.stroke();
+      ctx.fillStyle = "#ca8a04";
+      [[-22, -32, 26, -0.35], [22, -32, 26, 0.35], [0, -38, 20, 0]].forEach(function (hc) {
+        ctx.save(); ctx.translate(hc[0], hc[1]); ctx.rotate(hc[3]);
+        ctx.beginPath(); ctx.moveTo(0, -hc[2]); ctx.lineTo(8, 10); ctx.lineTo(-8, 10); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      });
+      ctx.fillStyle = "rgba(254,249,195,.65)";
+      ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(11, 0); ctx.lineTo(0, 16); ctx.lineTo(-11, 0); ctx.closePath(); ctx.fill();
+      // 略暗化覆層
+      ctx.fillStyle = "rgba(8,12,22," + (0.38 * eased).toFixed(3) + ")";
+      ctx.beginPath(); ctx.arc(0, 0, 45, 0, Math.PI * 2); ctx.fill();
+    } else if (isSmall) {
+      // 小野怪
+      var sg = ctx.createRadialGradient(-6, -10, 3, 0, 0, 24);
+      sg.addColorStop(0, "#86efac"); sg.addColorStop(0.55, "#22c55e"); sg.addColorStop(1, "#14532d");
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(187,247,208,.7)"; ctx.lineWidth = 2.0; ctx.stroke();
+      ctx.fillStyle = "#4ade80";
+      ctx.beginPath(); ctx.ellipse(-7, -21, 8, 4.5, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(7, -21, 8, 4.5, 0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(8,12,22," + (0.36 * eased).toFixed(3) + ")";
+      ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // 藍／紅 Buff 石像魔像
+      ctx.fillStyle = isRed ? "#572822" : "#475569";
+      ctx.beginPath(); ctx.arc(-34, 6, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(34, 6, 15, 0, Math.PI * 2); ctx.fill();
+      var bg = ctx.createRadialGradient(-10, -18, 6, 0, 0, 42);
+      if (isRed) {
+        bg.addColorStop(0, "#fca5a5"); bg.addColorStop(0.5, "#dc2626"); bg.addColorStop(1, "#7f1d1d");
+      } else {
+        bg.addColorStop(0, "#93c5fd"); bg.addColorStop(0.5, "#3b6ea5"); bg.addColorStop(1, "#1e3a5f");
+      }
+      ctx.fillStyle = bg;
+      ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = isRed ? "rgba(254,202,202,.68)" : "rgba(191,219,254,.68)"; ctx.lineWidth = 2.6; ctx.stroke();
+      ctx.fillStyle = isRed ? "#f97316" : "#60a5fa";
+      [[-16, -30, 18], [2, -38, 22], [18, -28, 16]].forEach(function (c) {
+        ctx.beginPath(); ctx.moveTo(c[0], c[1] - c[2]); ctx.lineTo(c[0] + 7, c[1] + 7); ctx.lineTo(c[0] - 7, c[1] + 7); ctx.closePath(); ctx.fill();
+      });
+      ctx.fillStyle = isRed ? "rgba(254,240,138,.65)" : "rgba(219,234,254,.65)";
+      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(9, 0); ctx.lineTo(0, 14); ctx.lineTo(-9, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "rgba(8,12,22," + (0.38 * eased).toFixed(3) + ")";
+      ctx.beginPath(); ctx.arc(0, 0, 35, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    ctx.restore();
   }
 }
 
@@ -4686,6 +4890,7 @@ function render(now) {
   G.structures.forEach(function (st) { drawStructure(st, now); });
   drawTowerDebrisFx(localTeam);
   drawMinionDeathFx(localTeam);
+  drawMonsterDeathFx(localTeam);
   (G.monsters || []).forEach(function (mon) {
     if (!mon || mon.alive) return;
     if (mon.isEpic || mon.side === localTeam || typeof isPointVisibleToTeam !== "function" || isPointVisibleToTeam(localTeam, mon.homeX, mon.homeY)) {
