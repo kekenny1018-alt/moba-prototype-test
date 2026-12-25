@@ -681,16 +681,16 @@
   #btnR { width: 88px; height: 88px; right: 52px; bottom: 140px; background: radial-gradient(circle at 35% 30%, #ffd97a, #e8a317 62%, #b37408); border-color: #fff3c4; }
   #btnR .icon { font-size: 36px; }
 
-  /* v1.2 任務 4：大招上方拖曳取消施法區（平常隱藏，按住／拖曳時浮現） */
+  /* v1.2 任務 4：大招上方拖曳取消施法區（正圓形、比照技能鍵尺寸，平常隱藏，按住／拖曳時浮現） */
   .skill-cancel-zone {
-    position: absolute; right: 44px; bottom: 244px;
-    min-width: 104px; height: 40px; padding: 0 12px; border-radius: 999px;
+    position: absolute; right: 56px; bottom: 266px;
+    width: 80px; height: 80px; padding: 0; border-radius: 50%;
     z-index: 30; pointer-events: none; display: none;
-    align-items: center; justify-content: center; gap: 5px;
+    flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     background: rgba(15, 23, 42, 0.86);
-    border: 2px solid rgba(248, 113, 113, 0.72);
-    color: #fecaca; font-size: 13px; font-weight: 900; white-space: nowrap;
-    box-shadow: 0 4px 14px rgba(0,0,0,.55);
+    border: 2.5px solid rgba(248, 113, 113, 0.78);
+    color: #fecaca; font-size: 12px; font-weight: 900; white-space: nowrap;
+    box-shadow: 0 5px 16px rgba(0,0,0,.55);
     transition: transform .1s ease, background .1s ease, border-color .1s ease, box-shadow .1s ease;
   }
   .skill-cancel-zone.show { display: flex; }
@@ -700,8 +700,8 @@
     transform: scale(1.08);
     box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.45), 0 6px 18px rgba(220, 38, 38, 0.55);
   }
-  .skill-cancel-zone .scz-ico { font-size: 14px; line-height: 1; }
-  .skill-cancel-zone .scz-txt { line-height: 1; }
+  .skill-cancel-zone .scz-ico { font-size: 20px; line-height: 1; }
+  .skill-cancel-zone .scz-txt { font-size: 12px; line-height: 1.1; }
 
   /* v1.2 任務 4：長按技能說明卡片（不擋中央戰場，pointer-events: none） */
   .skill-tip-card {
@@ -1263,10 +1263,11 @@
   :where(html.layout-phone) #btnR { width: 60px; height: 60px; right: 10px; bottom: 125px; }
   :where(html.layout-phone) #btnR .icon { font-size: 23px; }
   :where(html.layout-phone) .skill-cancel-zone {
-    right: 4px; bottom: 200px; min-width: 78px; height: 32px;
-    padding: 0 9px; font-size: 11.5px; gap: 4px;
+    right: 12px; bottom: 218px; width: 56px; height: 56px; min-width: 0;
+    padding: 0; font-size: 9.5px; gap: 1px; border-width: 2px;
   }
-  :where(html.layout-phone) .skill-cancel-zone .scz-ico { font-size: 12px; }
+  :where(html.layout-phone) .skill-cancel-zone .scz-ico { font-size: 16px; }
+  :where(html.layout-phone) .skill-cancel-zone .scz-txt { font-size: 9.5px; }
   :where(html.layout-phone) .skill-tip-card {
     right: calc(10px + var(--safe-right));
     bottom: calc(210px * var(--phone-hud-scale) + var(--safe-bottom));

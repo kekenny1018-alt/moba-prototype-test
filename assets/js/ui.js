@@ -1135,10 +1135,11 @@ function isPointInCancelZone(stageX, stageY) {
   if (!r || r.width <= 0 || r.height <= 0) return false;
   var p1 = toStagePoint(r.left, r.top);
   var p2 = toStagePoint(r.right, r.bottom);
-  var minX = Math.min(p1.x, p2.x), maxX = Math.max(p1.x, p2.x);
-  var minY = Math.min(p1.y, p2.y), maxY = Math.max(p1.y, p2.y);
-  var pad = 10;
-  return stageX >= minX - pad && stageX <= maxX + pad && stageY >= minY - pad && stageY <= maxY + pad;
+  var cx = (p1.x + p2.x) * 0.5;
+  var cy = (p1.y + p2.y) * 0.5;
+  var rad = Math.max(Math.abs(p2.x - p1.x), Math.abs(p2.y - p1.y)) * 0.5 + 8;
+  var dx = stageX - cx, dy = stageY - cy;
+  return (dx * dx + dy * dy) <= rad * rad;
 }
 function getSkillTooltipData(kind, key) {
   if (!G || !G.player) return null;
