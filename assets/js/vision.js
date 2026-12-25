@@ -293,7 +293,7 @@ function getTeamVisionSources(team) {
 }
 
 function isPointVisibleToTeam(observerTeam, x, y) {
-  if (isVisionDisabled()) return true;
+  if (observerTeam === "spec" || isVisionDisabled()) return true;
   if (!G || !isFinite(x) || !isFinite(y)) return true;
   var sources = getTeamVisionSources(observerTeam);
   for (var i = 0; i < sources.length; i++) {
@@ -305,7 +305,7 @@ function isPointVisibleToTeam(observerTeam, x, y) {
 }
 
 function isAreaVisibleToTeam(observerTeam, x, y, r) {
-  if (isVisionDisabled()) return true;
+  if (observerTeam === "spec" || isVisionDisabled()) return true;
   if (!G || !isFinite(x) || !isFinite(y)) return true;
   var rad = Math.max(0, r || 0);
   var sources = getTeamVisionSources(observerTeam);
@@ -319,7 +319,7 @@ function isAreaVisibleToTeam(observerTeam, x, y, r) {
 }
 
 function canTeamSee(observerTeam, target) {
-  if (isVisionDisabled()) return true;
+  if (observerTeam === "spec" || isVisionDisabled()) return true;
   if (!target || !G) return false;
   if (target.team === observerTeam) return true;
   if (target.kind === "tower" || target.kind === "nexus") return true;
@@ -380,7 +380,7 @@ function isBrushOccupiedByTeam(team, brush) {
 
 /* 純視覺點位可見度：草叢內未進草且無人暴露時視為不可見（隱藏強化/蓄力/位移特效） */
 function isPointOrBrushVisibleToTeam(observerTeam, x, y) {
-  if (isVisionDisabled()) return true;
+  if (observerTeam === "spec" || isVisionDisabled()) return true;
   if (!G || !isFinite(x) || !isFinite(y)) return true;
   if (!isPointVisibleToTeam(observerTeam, x, y)) return false;
   var b = getBrushAt(x, y);
@@ -397,7 +397,7 @@ function isPointOrBrushVisibleToTeam(observerTeam, x, y) {
 }
 
 function isAoeVisibleToTeam(observerTeam, a) {
-  if (isVisionDisabled()) return true;
+  if (observerTeam === "spec" || isVisionDisabled()) return true;
   if (!a || !G || a.team === observerTeam || a.team === "neutral") return true;
   var k = a.kind;
   // 純自身強化光環／瞬移與回城圈：僅在施法者可見或落點不在隱藏草叢內時顯示
@@ -423,7 +423,7 @@ function isAoeVisibleToTeam(observerTeam, a) {
 }
 
 function isParticleVisibleToTeam(observerTeam, pt) {
-  if (isVisionDisabled()) return true;
+  if (observerTeam === "spec" || isVisionDisabled()) return true;
   if (!pt || !G) return true;
   return isPointOrBrushVisibleToTeam(observerTeam, pt.x, pt.y);
 }
@@ -516,14 +516,17 @@ function drawEpicPitsStatic(c) {
 
 function drawBushes(c, now, localTeam) {
   if (!c) return;
-  var myHero = null;
+  var isSpec = (localTeam === "spec");
+  var occupiedMap = {};
   if (G && G.heroes) {
     for (var hi = 0; hi < G.heroes.length; hi++) {
       var hh = G.heroes[hi];
-      if (hh && hh.alive && hh.team === localTeam) { myHero = hh; break; }
+      if (!hh || !hh.alive) continue;
+      if (!isSpec && hh.team !== localTeam) continue;
+      var hb = getBrushAt(hh.x, hh.y);
+      if (hb) occupiedMap[hb.id] = true;
     }
   }
-  var myBrush = myHero ? getBrushAt(myHero.x, myHero.y) : null;
   var tSec = (now || 0) * 0.001;
   var swayAmp = (typeof reducedMotion !== "undefined" && reducedMotion) ? 0 : 2.8;
   var isLowFx = (typeof LOW_FX !== "undefined" && LOW_FX);
@@ -533,7 +536,7 @@ function drawBushes(c, now, localTeam) {
 
   for (var bi = 0; bi < BUSHES.length; bi++) {
     var b = BUSHES[bi];
-    var allyIn = (myBrush === b);
+    var allyIn = !!occupiedMap[b.id];
     var blades = b.blades || [];
     var roots = b.rootBlobs || [];
 
@@ -560,12 +563,12 @@ function drawBushes(c, now, localTeam) {
     }
     c.fill();
 
-    // 友方進草時柔和邊緣微光提示（取代生硬外框，仍清楚顯示隱身狀態）
+    // 友方（或裁判觀戰時任一英雄）進草時柔和邊緣微光提示
     if (allyIn) {
       c.save();
       c.translate(b.x, b.y);
       c.rotate(LANE.angle);
-      c.strokeStyle = "rgba(134, 239, 172, 0.42)";
+      c.strokeStyle = isSpec ? "rgba(253, 224, 71, 0.48)" : "rgba(134, 239, 172, 0.42)";
       c.lineWidth = 2.6;
       c.setLineDash([12, 8]);
       c.beginPath();
@@ -608,7 +611,7 @@ function drawBushes(c, now, localTeam) {
 var FOG_CANVAS = null;
 var FOG_CTX = null;
 function drawFogOfWar(mainCtx, vw, vh, dprX, dprY, camX, camY, scale, localTeam) {
-  if (isVisionDisabled()) return;
+  if (localTeam === "spec" || isVisionDisabled()) return;
   if (!mainCtx || !G || vw <= 0 || vh <= 0 || typeof document === "undefined") return;
   var fw = Math.max(64, Math.ceil(vw / 4));
   var fh = Math.max(64, Math.ceil(vh / 4));
@@ -689,7 +692,7 @@ function drawMinimapTerrain(mmx, sx, sy) {
 var MM_FOG_CANVAS = null;
 var MM_FOG_CTX = null;
 function drawMinimapFog(mmx, W, H, sx, sy, localTeam) {
-  if (isVisionDisabled()) return;
+  if (localTeam === "spec" || isVisionDisabled()) return;
   if (!mmx || !G || typeof document === "undefined") return;
   if (!MM_FOG_CANVAS) {
     MM_FOG_CANVAS = document.createElement("canvas");

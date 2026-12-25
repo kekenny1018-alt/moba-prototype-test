@@ -2325,8 +2325,11 @@
 #vsOverlay .vs-team-head { font-size: 15px; font-weight: 900; letter-spacing: .12em; padding: 6px 14px; border-radius: 6px; background: rgba(255,255,255,.05); white-space: nowrap; }
 #vsOverlay .vs-blue .vs-team-head { color: #7dd3fc; border: 1.5px solid #38bdf8; }
 #vsOverlay .vs-red .vs-team-head { color: #fda4af; border: 1.5px solid #f43f5e; }
-#vsOverlay .vs-cards { display: flex; gap: 12px; justify-content: center; }
+#vsOverlay .vs-cards { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
 #vsOverlay .vs-card { display: flex; align-items: center; gap: 12px; min-width: 250px; padding: 10px 16px 10px 10px; background: rgba(15, 23, 42, .85); border-radius: 8px; border: 1.5px solid #475569; }
+#vsOverlay .vs-cards.vs-3 .vs-card { min-width: 190px; padding: 8px 12px 8px 8px; gap: 9px; }
+#vsOverlay .vs-cards.vs-3 .vs-av-canvas { width: 60px; height: 60px; }
+#vsOverlay .vs-cards.vs-3 .vs-hero { font-size: 16.5px; }
 #vsOverlay .vs-blue .vs-card { border-color: #38bdf8; }
 #vsOverlay .vs-red .vs-card { border-color: #f43f5e; }
 #vsOverlay .vs-av-canvas { width: 76px; height: 76px; border-radius: 50%; display: block; border: 2px solid #64748b; background: #0b1324; flex: none; }
@@ -2347,14 +2350,18 @@
 #vsOverlay .vs-bar-track { width: 160px; height: 4px; background: rgba(148,163,184,.3); border-radius: 2px; overflow: hidden; }
 #vsOverlay .vs-bar-fill { width: 0; height: 100%; background: #e2e8f0; }
 :where(html.layout-tablet) #vsOverlay .vs-card { min-width: 190px; }
+:where(html.layout-tablet) #vsOverlay .vs-cards.vs-3 .vs-card { min-width: 158px; padding: 7px 10px 7px 7px; }
 :where(html.layout-tablet) #vsOverlay .vs-av-canvas { width: 62px; height: 62px; }
+:where(html.layout-tablet) #vsOverlay .vs-cards.vs-3 .vs-av-canvas { width: 48px; height: 48px; }
 :where(html.layout-tablet) #vsOverlay .vs-mark { font-size: 40px; }
 :where(html.layout-phone) #vsOverlay .vs-wrap { gap: 4px; padding-top: calc(8px + var(--safe-top)); padding-bottom: calc(8px + var(--safe-bottom)); }
 :where(html.layout-phone) #vsOverlay .vs-team-row { gap: 8px; }
 :where(html.layout-phone) #vsOverlay .vs-team-head { font-size: 11px; padding: 4px 8px; }
 :where(html.layout-phone) #vsOverlay .vs-cards { gap: 6px; }
 :where(html.layout-phone) #vsOverlay .vs-card { min-width: 0; gap: 6px; padding: 5px 8px 5px 5px; }
+:where(html.layout-phone) #vsOverlay .vs-cards.vs-3 .vs-card { min-width: 0; padding: 4px 6px 4px 4px; gap: 4px; }
 :where(html.layout-phone) #vsOverlay .vs-av-canvas { width: 40px; height: 40px; }
+:where(html.layout-phone) #vsOverlay .vs-cards.vs-3 .vs-av-canvas { width: 32px; height: 32px; }
 :where(html.layout-phone) #vsOverlay .vs-hero { font-size: 12.5px; }
 :where(html.layout-phone) #vsOverlay .vs-role { font-size: 9.5px; }
 :where(html.layout-phone) #vsOverlay .vs-player { font-size: 10.5px; max-width: 92px; }
@@ -2375,15 +2382,23 @@
 }
 .lobby-team-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .lobby-team-head { display: flex; align-items: center; }
-.lobby-seat-list { display: flex; flex-direction: column; gap: 8px; }
+.lobby-seat-list { display: flex; flex-direction: column; gap: 6px; }
 .lobby-seat-card {
-  display: flex; flex-direction: column; gap: 6px; padding: 11px 13px;
-  border-radius: 13px; background: rgba(14, 29, 52, .92);
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 11px;
+  border-radius: 12px; background: rgba(14, 29, 52, .92);
   border: 1.5px solid rgba(125, 180, 235, .32);
   transition: border-color .15s ease, transform .12s ease, background .15s ease;
 }
 .lobby-seat-card.seat-blue { border-color: rgba(56, 189, 248, .50); }
 .lobby-seat-card.seat-red { border-color: rgba(251, 113, 133, .50); }
+.lobby-seat-card.seat-spec { border-color: rgba(250, 204, 21, .55); background: rgba(34, 28, 12, .72); }
+.lobby-spec-row { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+.lobby-spec-head { display: flex; align-items: center; }
+.rc-spec {
+  background: rgba(245, 158, 11, .16); color: #fde68a;
+  border: 1px solid rgba(250, 204, 21, .45);
+}
+.lobby-spec-seats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .lobby-seat-card.is-me { background: rgba(22, 48, 84, .96); box-shadow: inset 0 0 0 1px rgba(251, 191, 36, .55); }
 .lobby-seat-card.is-bot { background: rgba(18, 30, 48, .85); border-style: solid; }
 .lobby-seat-card.is-empty { background: rgba(7, 15, 28, .62); border-style: dashed; opacity: .9; }
@@ -2425,5 +2440,85 @@
 :where(html.layout-phone) .lobby-seat-btn { padding: 2px 7px; font-size: 10px; }
 :where(html.layout-phone) .lobby-warn-bar { padding: 5px 8px; font-size: 10.5px; }
 :where(html.layout-phone) .lobby-mode-pill { font-size: 10.5px; padding: 3px 8px; }
-:where(html.layout-tablet) .lobby-seat-card { padding: 9px 11px; }
-:where(html.layout-tablet) .lobby-seat-name { font-size: 14px; }
+:where(html.layout-tablet) .lobby-seat-card { padding: 7px 10px; }
+:where(html.layout-tablet) .lobby-seat-name { font-size: 13.5px; }
+
+/* v1.2 任務 2：裁判觀戰模式 HUD（隱藏戰鬥操作列、顯示縮放與鎖定列） */
+body.spectator-mode #skills,
+body.spectator-mode #utilBar,
+body.spectator-mode #statusBar,
+body.spectator-mode #joy,
+body.spectator-mode #shopCol,
+body.spectator-mode #quickRec,
+body.spectator-mode #deathBanner,
+body.spectator-mode #deskHint,
+body.spectator-mode #trainQuickBtn,
+body.spectator-mode #aiWatchBar {
+  display: none !important;
+}
+#specHud {
+  position: fixed; inset: 0; pointer-events: none; z-index: 26;
+}
+#specHud.hidden { display: none; }
+#specZoomBar {
+  position: fixed;
+  top: calc(12px + var(--safe-top));
+  right: calc(14px + var(--safe-right));
+  display: flex; align-items: center; gap: 5px;
+  padding: 5px 8px; border-radius: 12px;
+  background: rgba(8, 17, 31, .84);
+  border: 1px solid rgba(250, 204, 21, .45);
+  box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  pointer-events: auto;
+}
+.spec-badge {
+  font-size: 11.5px; font-weight: 900; color: #fde68a; padding-right: 4px; white-space: nowrap;
+}
+#specZoomVal {
+  min-width: 38px; text-align: center; font-size: 12px; font-weight: 900; color: #f8fafc;
+}
+.spec-z-btn {
+  min-width: 28px; height: 28px; padding: 0 7px; border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, .45);
+  background: rgba(30, 41, 59, .9); color: #f8fafc;
+  font-family: inherit; font-size: 13px; font-weight: 900;
+  cursor: pointer; touch-action: manipulation;
+}
+.spec-z-btn:active { background: rgba(250, 204, 21, .28); border-color: #fde047; }
+.spec-z-rst { font-size: 11px; font-weight: 800; }
+#specLockBar {
+  position: fixed;
+  left: 50%; transform: translateX(-50%);
+  bottom: calc(12px + var(--safe-bottom));
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px;
+  max-width: calc(var(--stage-w) - 24px);
+  padding: 6px 8px; border-radius: 14px;
+  background: rgba(8, 17, 31, .82);
+  border: 1px solid rgba(125, 190, 255, .36);
+  box-shadow: 0 6px 20px rgba(0,0,0,.4);
+  pointer-events: auto;
+}
+.spec-lock-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 32px; padding: 0 10px; border-radius: 9px;
+  border: 1.5px solid rgba(148, 163, 184, .4);
+  background: rgba(15, 23, 42, .88); color: #e2e8f0;
+  font-family: inherit; font-size: 12px; font-weight: 800;
+  cursor: pointer; touch-action: manipulation; white-space: nowrap;
+}
+.spec-lock-btn.is-blue { border-color: rgba(56, 189, 248, .55); }
+.spec-lock-btn.is-red { border-color: rgba(251, 113, 133, .55); }
+.spec-lock-btn.is-free { border-color: rgba(250, 204, 21, .5); color: #fde68a; }
+.spec-lock-btn.active {
+  background: linear-gradient(160deg, rgba(250, 204, 21, .28), rgba(161, 98, 7, .38));
+  border-color: #fde047; color: #fff;
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, .45);
+}
+.spec-lock-btn.is-dead { opacity: .48; }
+.spec-lock-slot { font-size: 10px; font-weight: 900; opacity: .82; }
+:where(html.layout-phone) #specZoomBar { top: calc(38px + var(--safe-top)); right: calc(8px + var(--safe-right)); padding: 3px 6px; gap: 4px; }
+:where(html.layout-phone) .spec-badge { font-size: 10px; }
+:where(html.layout-phone) .spec-z-btn { min-width: 24px; height: 24px; padding: 0 5px; font-size: 11px; }
+:where(html.layout-phone) #specZoomVal { min-width: 32px; font-size: 10.5px; }
+:where(html.layout-phone) #specLockBar { bottom: calc(6px + var(--safe-bottom)); gap: 4px; padding: 4px 6px; flex-wrap: nowrap; overflow-x: auto; }
+:where(html.layout-phone) .spec-lock-btn { height: 26px; padding: 0 7px; font-size: 10.5px; }

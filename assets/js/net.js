@@ -4,8 +4,10 @@
         多端盲選協定、matchConfig 凍結、30Hz Lockstep 輸入收集/廣播與 Checksum 核對。 */
 
 var NET = window.NET = {
-  SLOT_IDS: ["B1", "B2", "R1", "R2"],
-  SLOT_TEAM: { B1: "blue", B2: "blue", R1: "red", R2: "red" },
+  COMBAT_SLOT_IDS: ["B1", "B2", "B3", "R1", "R2", "R3"],
+  SPEC_SLOT_IDS: ["S1", "S2"],
+  SLOT_IDS: ["B1", "B2", "B3", "R1", "R2", "R3", "S1", "S2"],
+  SLOT_TEAM: { B1: "blue", B2: "blue", B3: "blue", R1: "red", R2: "red", R3: "red", S1: "spec", S2: "spec" },
   mode: "offline",          // "offline" | "host" | "client"
   status: "idle",           // "idle" | "creating" | "waiting" | "joining" | "connected" | "picking" | "ingame" | "error"
   roomCode: "",
@@ -14,15 +16,15 @@ var NET = window.NET = {
   latency: -1,
   localPeerId: "host",
   localSlotId: "B1",
-  localTeam: "blue",        // 隨座位動態更新
+  localTeam: "blue",        // 隨座位動態更新（"blue" | "red" | "spec"）
   localName: "",
   hostName: "",
   clientName: "",
   clientReady: false,
   roomLocked: false,
-  slots: {},                // keyed by B1/B2/R1/R2
-  matchConfig: null,        // 凍結陣容 { seed, hz, delay, diffKey, slots: [...] }
-  humanSlotIds: [],         // 本局所有真人 slotId（決定 Lockstep 等待集合）
+  slots: {},                // keyed by B1..B3/R1..R3/S1..S2
+  matchConfig: null,        // 凍結陣容 { seed, hz, delay, diffKey, slots: [...], spectators: [...] }
+  humanSlotIds: [],         // 本局所有真人對戰 slotId（不含裁判；決定 Lockstep 等待集合）
   hostHero: "ranged",
   clientHero: "ranged",
   localLocked: false,
@@ -69,9 +71,18 @@ var NET = window.NET = {
 
 (function () {
   var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  var COMBAT_SLOT_IDS = NET.COMBAT_SLOT_IDS;
+  var SPEC_SLOT_IDS = NET.SPEC_SLOT_IDS;
   var SLOT_IDS = NET.SLOT_IDS;
   var SLOT_TEAM = NET.SLOT_TEAM;
-  var JOIN_PRIORITY = ["R1", "R2", "B2", "B1"];
+  var JOIN_PRIORITY = ["R1", "R2", "R3", "B2", "B3", "B1", "S1", "S2"];
+
+  NET.isSpecSlot = function (slotId) {
+    return SLOT_TEAM[slotId] === "spec";
+  };
+  NET.isSpectator = function () {
+    return !!(NET.isOnline() && NET.isSpecSlot(NET.localSlotId));
+  };
 
   function q1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
   function q2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
@@ -197,9 +208,10 @@ var NET = window.NET = {
     if (!s || typeof s !== "object") return base;
     base.team = SLOT_TEAM[id] || "blue";
     base.type = (s.type === "human" || s.type === "bot") ? s.type : "empty";
+    if (NET.isSpecSlot(id) && base.type === "bot") base.type = "empty";
     base.peerId = (base.type === "human" && s.peerId) ? String(s.peerId) : null;
     base.isBot = base.type === "bot";
-    base.name = base.type === "empty" ? "" : (NET.sanitizeName(s.name) || (base.isBot ? "標準電腦" : (base.team === "red" ? "紅方玩家" : "藍方玩家")));
+    base.name = base.type === "empty" ? "" : (NET.sanitizeName(s.name) || (base.isBot ? "標準電腦" : (base.team === "spec" ? "裁判" : (base.team === "red" ? "紅方玩家" : "藍方玩家"))));
     base.heroId = (s.heroId && typeof s.heroId === "string") ? s.heroId : null;
     base.locked = !!s.locked;
     base.online = s.online !== false;
@@ -314,14 +326,21 @@ var NET = window.NET = {
   NET.isClient = function () { return NET.mode === "client"; };
 
   NET.getSlotCounts = function () {
-    var blue = 0, red = 0, humans = 0, bots = 0, onlineHumans = 0;
+    var blue = 0, red = 0, specs = 0, combatHumans = 0, humans = 0, bots = 0, onlineHumans = 0;
     for (var i = 0; i < SLOT_IDS.length; i++) {
       var s = NET.slots[SLOT_IDS[i]];
       if (!s || s.type === "empty") continue;
+      if (s.team === "spec") {
+        if (s.type === "human") {
+          humans++;
+          if (s.online !== false) { onlineHumans++; specs++; }
+        }
+        continue;
+      }
       if (s.team === "blue") blue++; else red++;
       if (s.type === "human") {
         humans++;
-        if (s.online !== false) onlineHumans++;
+        if (s.online !== false) { onlineHumans++; combatHumans++; }
       } else if (s.type === "bot") {
         bots++;
       }
@@ -329,6 +348,8 @@ var NET = window.NET = {
     return {
       blue: blue,
       red: red,
+      specs: specs,
+      combatHumans: combatHumans,
       humans: humans,
       onlineHumans: onlineHumans,
       bots: bots,
@@ -340,8 +361,8 @@ var NET = window.NET = {
 
   NET.getLockProgress = function () {
     var locked = 0, total = 0;
-    for (var i = 0; i < SLOT_IDS.length; i++) {
-      var s = NET.slots[SLOT_IDS[i]];
+    for (var i = 0; i < COMBAT_SLOT_IDS.length; i++) {
+      var s = NET.slots[COMBAT_SLOT_IDS[i]];
       if (s && s.type === "human" && s.online !== false) {
         total++;
         if (s.locked) locked++;
@@ -473,15 +494,15 @@ var NET = window.NET = {
     var humans = [];
     if (cfg && Array.isArray(cfg.slots)) {
       for (var i = 0; i < cfg.slots.length; i++) {
-        if (!cfg.slots[i].isBot) humans.push(cfg.slots[i].slotId);
+        var cs = cfg.slots[i];
+        if (cs && !cs.isBot && !NET.isSpecSlot(cs.slotId)) humans.push(cs.slotId);
       }
     } else {
-      for (var j = 0; j < SLOT_IDS.length; j++) {
-        var sl = NET.slots[SLOT_IDS[j]];
+      for (var j = 0; j < COMBAT_SLOT_IDS.length; j++) {
+        var sl = NET.slots[COMBAT_SLOT_IDS[j]];
         if (sl && sl.type === "human") humans.push(sl.slotId);
       }
     }
-    if (!humans.length) humans = ["B1"];
     NET.humanSlotIds = humans;
     for (var k = 0; k < NET.inputDelay; k++) {
       NET.turnBuf[k] = makeHostBundleTemplate(NET.humanSlotIds);
@@ -577,14 +598,26 @@ var NET = window.NET = {
 
   function allOnlineHumansLocked() {
     var total = 0, locked = 0;
-    for (var i = 0; i < SLOT_IDS.length; i++) {
-      var s = NET.slots[SLOT_IDS[i]];
+    for (var i = 0; i < COMBAT_SLOT_IDS.length; i++) {
+      var s = NET.slots[COMBAT_SLOT_IDS[i]];
       if (s && s.type === "human" && s.online !== false) {
         total++;
         if (s.locked) locked++;
       }
     }
-    return total > 0 && locked >= total;
+    return locked >= total;
+  }
+
+  function hostActiveCombatGuestPeerIds() {
+    var list = [];
+    for (var i = 0; i < COMBAT_SLOT_IDS.length; i++) {
+      var s = NET.slots[COMBAT_SLOT_IDS[i]];
+      if (s && s.type === "human" && s.peerId && s.peerId !== "host" && s.online !== false) {
+        var c = NET.conns[s.peerId];
+        if (c && c.open) list.push(s.peerId);
+      }
+    }
+    return list;
   }
 
   function tryFlushHostTick(k) {
@@ -637,9 +670,10 @@ var NET = window.NET = {
     var validArch = function (id) { return !!(id && typeof ARCHETYPES !== "undefined" && ARCHETYPES[id]); };
     var usedByTeam = { blue: [], red: [] };
     var frozenSlots = [];
-    // 先確定真人選擇
-    for (var i = 0; i < SLOT_IDS.length; i++) {
-      var sid = SLOT_IDS[i];
+    var spectators = [];
+    // 先確定真人對戰選擇（僅限 B1..B3 / R1..R3）
+    for (var i = 0; i < COMBAT_SLOT_IDS.length; i++) {
+      var sid = COMBAT_SLOT_IDS[i];
       var sl = NET.slots[sid];
       if (!sl || sl.type === "empty") continue;
       if (sl.type === "human") {
@@ -658,8 +692,8 @@ var NET = window.NET = {
       }
     }
     // 再由房主統一隨機抽取所有標準電腦英雄（避免同隊重複、完全不碰 Lockstep PRNG）
-    for (var j = 0; j < SLOT_IDS.length; j++) {
-      var sid2 = SLOT_IDS[j];
+    for (var j = 0; j < COMBAT_SLOT_IDS.length; j++) {
+      var sid2 = COMBAT_SLOT_IDS[j];
       var sl2 = NET.slots[sid2];
       if (!sl2 || sl2.type !== "bot") continue;
       var botHero = pickRandomHeroExcluding(usedByTeam[sl2.team]);
@@ -674,9 +708,20 @@ var NET = window.NET = {
         name: sl2.name || "標準電腦"
       });
     }
-    // 依固定座位序 B1, B2, R1, R2 排序
+    // 收集裁判觀戰席（絕不放進 matchConfig.slots，不生成英雄、不進獎懲）
+    for (var si = 0; si < SPEC_SLOT_IDS.length; si++) {
+      var spSl = NET.slots[SPEC_SLOT_IDS[si]];
+      if (spSl && spSl.type === "human" && spSl.online !== false) {
+        spectators.push({
+          slotId: spSl.slotId,
+          peerId: spSl.peerId,
+          name: spSl.name || "裁判"
+        });
+      }
+    }
+    // 依固定座位序 B1..B3, R1..R3 排序
     frozenSlots.sort(function (a, b) {
-      return SLOT_IDS.indexOf(a.slotId) - SLOT_IDS.indexOf(b.slotId);
+      return COMBAT_SLOT_IDS.indexOf(a.slotId) - COMBAT_SLOT_IDS.indexOf(b.slotId);
     });
     var hz = (typeof LOCKSTEP_HZ !== "undefined" ? LOCKSTEP_HZ : 30);
     var delay = (typeof LOCKSTEP_INPUT_DELAY !== "undefined" ? LOCKSTEP_INPUT_DELAY : 3);
@@ -685,7 +730,8 @@ var NET = window.NET = {
       hz: hz,
       delay: delay,
       diffKey: "normal",
-      slots: frozenSlots
+      slots: frozenSlots,
+      spectators: spectators
     };
     NET.matchConfig = matchConfig;
     NET._launchInProgress = false;
@@ -703,8 +749,8 @@ var NET = window.NET = {
     NET._launchInProgress = true;
     NET._launchSeed = ((Math.random() * 0xFFFFFFFF) >>> 0) || 0x9E3779B9;
     NET._revealMap = {};
-    var activeGuests = hostActivePeerIds();
-    if (!activeGuests.length) {
+    var activeCombatGuests = hostActiveCombatGuestPeerIds();
+    if (!activeCombatGuests.length) {
       finalizeCustomMatch();
       return;
     }
@@ -724,6 +770,14 @@ var NET = window.NET = {
     var fromSlot = findSlotByPeerId(requesterPeerId);
     var toSlot = NET.slots[targetSlotId];
     if (!fromSlot || !toSlot || fromSlot.slotId === toSlot.slotId) return false;
+    // 禁止把電腦換進裁判席：從裁判席點電腦格時，直接接手該格並清空原裁判席
+    if (NET.isSpecSlot(fromSlot.slotId) && toSlot.type === "bot") {
+      toSlot.type = fromSlot.type; toSlot.peerId = fromSlot.peerId; toSlot.name = fromSlot.name;
+      toSlot.isBot = false; toSlot.online = fromSlot.online;
+      NET.slots[fromSlot.slotId] = makeSlotObj(fromSlot.slotId);
+      broadcastLobbyState();
+      return true;
+    }
     // 直接互換兩人／兩單位佔位資料（保留各格固定 slotId 與 team）
     var tmpType = fromSlot.type, tmpPid = fromSlot.peerId, tmpName = fromSlot.name;
     var tmpBot = fromSlot.isBot, tmpOnline = fromSlot.online;
@@ -740,7 +794,22 @@ var NET = window.NET = {
     if (NET.conns[pid]) delete NET.conns[pid];
     if (NET.peerLatencies[pid]) delete NET.peerLatencies[pid];
     var sl = findSlotByPeerId(pid);
-    var dropName = (sl && sl.name) ? sl.name : "玩家";
+    var isSpec = !!(sl && NET.isSpecSlot(sl.slotId));
+    var dropName = (sl && sl.name) ? sl.name : (isSpec ? "裁判" : "玩家");
+    if (isSpec) {
+      if (NET.status === "waiting" || NET.status === "connected") {
+        NET.slots[sl.slotId] = makeSlotObj(sl.slotId);
+        NET.errorMsg = "裁判 " + dropName + (reason || " 已離開房間");
+        broadcastLobbyState();
+        emitNotice(NET.errorMsg);
+      } else {
+        sl.online = false;
+        syncHostConnectedFlag();
+        emitNotice("裁判 " + dropName + " 已離開觀戰");
+        notify();
+      }
+      return;
+    }
     if (NET.status === "waiting" || NET.status === "connected") {
       if (sl) NET.slots[sl.slotId] = makeSlotObj(sl.slotId);
       NET.errorMsg = dropName + (reason || " 已離開房間");
@@ -760,7 +829,7 @@ var NET = window.NET = {
       emitNotice(dropName + " 已斷線，該格已由標準電腦接手");
       notify();
       if (NET._launchInProgress) {
-        var active = hostActivePeerIds();
+        var active = hostActiveCombatGuestPeerIds();
         var allRevealed = active.every(function (p) { return Object.prototype.hasOwnProperty.call(NET._revealMap, p); });
         if (allRevealed) finalizeCustomMatch();
       } else if (allOnlineHumansLocked()) {
@@ -791,7 +860,7 @@ var NET = window.NET = {
       }
     }
     if (!targetId) {
-      sendToConn(conn, { t: "full", reason: "房間已滿（4/4 真人），無法加入" });
+      sendToConn(conn, { t: "full", reason: "房間已滿（8/8 真人），無法加入" });
       setTimeout(function () { try { conn.close(); } catch (e) {} }, 120);
       return null;
     }
@@ -801,7 +870,7 @@ var NET = window.NET = {
     slot.type = "human";
     slot.peerId = pid;
     slot.isBot = false;
-    slot.name = cleanName || (slot.team === "red" ? "紅方玩家" : "藍方玩家");
+    slot.name = cleanName || (slot.team === "spec" ? "裁判" : (slot.team === "red" ? "紅方玩家" : "藍方玩家"));
     slot.locked = false;
     slot.online = true;
     NET.errorMsg = "";
@@ -838,23 +907,26 @@ var NET = window.NET = {
     if (t === "swapSlot") {
       performSwapSlot(pid, String(msg.targetSlotId || ""));
     } else if (t === "lock" && NET.status === "picking") {
-      // 協定層盲選：鎖定封包只通知已鎖定，絕不夾帶 heroId
+      // 協定層盲選：鎖定封包只通知已鎖定，絕不夾帶 heroId；忽略裁判位
       var sl = findSlotByPeerId(pid);
-      if (sl) sl.locked = true;
+      if (!sl || NET.isSpecSlot(sl.slotId)) return;
+      sl.locked = true;
       broadcastFromHost({ t: "pickState", slots: serializeSlots() });
       if (typeof NET.onPickUpdate === "function") NET.onPickUpdate();
       notify();
       if (allOnlineHumansLocked()) beginBlindReveal();
     } else if (t === "reveal" && NET.status === "picking" && NET._launchInProgress) {
+      var slRev = findSlotByPeerId(pid);
+      if (!slRev || NET.isSpecSlot(slRev.slotId)) return;
       NET._revealMap[pid] = msg.hero || null;
-      var active = hostActivePeerIds();
+      var active = hostActiveCombatGuestPeerIds();
       var allRevealed = active.every(function (p) { return Object.prototype.hasOwnProperty.call(NET._revealMap, p); });
       if (allRevealed) finalizeCustomMatch();
     } else if (t === "cturn" && NET.status === "ingame") {
       var k = Math.floor(Number(msg.k));
       if (!isFinite(k) || k < 0) return;
       var sl2 = findSlotByPeerId(pid);
-      if (!sl2) return;
+      if (!sl2 || NET.isSpecSlot(sl2.slotId)) return;
       var frame = sanitizeFrame(msg);
       if (!NET._hostCollect[k]) NET._hostCollect[k] = {};
       NET._hostCollect[k][sl2.slotId] = frame;
@@ -902,7 +974,7 @@ var NET = window.NET = {
       NET.roomLocked = true;
       if (msg.slots) applySlots(msg.slots);
       NET.status = "picking";
-      NET.localLocked = false;
+      NET.localLocked = NET.isSpectator();
       NET.remoteLocked = false;
       NET._localPickHero = null;
       NET._launchInProgress = false;
@@ -915,7 +987,9 @@ var NET = window.NET = {
       if (typeof NET.onPickUpdate === "function") NET.onPickUpdate();
       notify();
     } else if (t === "revealReq" && NET.status === "picking") {
-      NET.send({ t: "reveal", hero: NET._localPickHero || null });
+      if (!NET.isSpectator()) {
+        NET.send({ t: "reveal", hero: NET._localPickHero || null });
+      }
     } else if (t === "start" && msg.matchConfig) {
       NET.matchConfig = msg.matchConfig;
       NET.status = "ingame";
@@ -954,7 +1028,7 @@ var NET = window.NET = {
   }
 
   NET.queueEvent = function (ev) {
-    if (!NET.isOnline() || NET.status !== "ingame") return false;
+    if (!NET.isOnline() || NET.status !== "ingame" || NET.isSpectator()) return false;
     if (NET.mode === "client" && !NET.connected) return false;
     var clean = sanitizeEvent(ev);
     if (!clean) return false;
@@ -970,7 +1044,7 @@ var NET = window.NET = {
   };
 
   NET.commitLocalTurn = function (targetTick, moveX, moveY, facing, atkHeld, atkAngle, atkMode) {
-    if (!NET.isOnline() || NET.status !== "ingame") return false;
+    if (!NET.isOnline() || NET.status !== "ingame" || NET.isSpectator()) return false;
     if (NET.mode === "client" && !NET.connected) return false;
     var k = Math.floor(targetTick);
     var rmx = q2(clamp(Number(moveX) || 0, -1, 1));
@@ -1008,6 +1082,23 @@ var NET = window.NET = {
       NET.pendingChecksum = null;
     }
     sendToConn(NET.conn, pkt);
+    return true;
+  };
+
+  NET.advanceHostSpectatorTick = function (targetTick) {
+    if (NET.mode !== "host" || NET.status !== "ingame") return false;
+    for (var i = 0; i < NET.humanSlotIds.length; i++) {
+      var sid = NET.humanSlotIds[i];
+      var cfgSlot = findConfigSlot(sid);
+      if (cfgSlot && cfgSlot.peerId && (cfgSlot.peerId === "host" || !NET.disconnectedPeers[cfgSlot.peerId])) {
+        return false;
+      }
+    }
+    var k = Math.floor(targetTick);
+    if (!isFinite(k) || k < 0) return false;
+    if (k > NET.sentUpTo) NET.sentUpTo = k;
+    if (!NET._hostCollect[k]) NET._hostCollect[k] = {};
+    tryFlushHostTick(k);
     return true;
   };
 
@@ -1118,11 +1209,15 @@ var NET = window.NET = {
       NET.hostHero = hostHeroId || "ranged";
       NET.clientHero = "ranged";
       NET.slots = makeDefaultSlots();
-      // 預設 2v2：房主在 B1，B2/R1/R2 皆放標準電腦
+      // 預設 3v3 + 2 裁判席：房主在 B1，B2/B3/R1/R2/R3 放標準電腦，S1/S2 空位
       NET.slots.B1 = { slotId: "B1", team: "blue", type: "human", peerId: "host", name: cleanHostName, isBot: false, heroId: null, locked: false, online: true };
       NET.slots.B2 = { slotId: "B2", team: "blue", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
+      NET.slots.B3 = { slotId: "B3", team: "blue", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
       NET.slots.R1 = { slotId: "R1", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
       NET.slots.R2 = { slotId: "R2", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
+      NET.slots.R3 = { slotId: "R3", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
+      NET.slots.S1 = makeSlotObj("S1");
+      NET.slots.S2 = makeSlotObj("S2");
       NET.status = "creating";
       NET.connected = false;
       NET.conns = {};
@@ -1293,7 +1388,7 @@ var NET = window.NET = {
   };
 
   NET.addBotToSlot = function (slotId) {
-    if (NET.mode !== "host" || NET.roomLocked) return false;
+    if (NET.mode !== "host" || NET.roomLocked || NET.isSpecSlot(slotId)) return false;
     if (NET.status !== "waiting" && NET.status !== "connected") return false;
     var sl = NET.slots[slotId];
     if (!sl || sl.type !== "empty") return false;
@@ -1341,7 +1436,7 @@ var NET = window.NET = {
     var dur = Math.max(10, Math.floor(Number(durSec) || 60));
     NET.roomLocked = true;
     NET.status = "picking";
-    NET.localLocked = false;
+    NET.localLocked = NET.isSpectator();
     NET.remoteLocked = false;
     NET._localPickHero = null;
     NET._launchInProgress = false;
@@ -1349,8 +1444,13 @@ var NET = window.NET = {
     for (var i = 0; i < SLOT_IDS.length; i++) {
       var sl = NET.slots[SLOT_IDS[i]];
       if (!sl) continue;
-      sl.locked = (sl.type === "bot");
+      sl.locked = (sl.type === "bot" || NET.isSpecSlot(sl.slotId));
       sl.heroId = null;
+    }
+    if (allOnlineHumansLocked()) {
+      // 全 AI 對局（含單/雙裁判觀戰）：跳過 60 秒盲選直接開戰
+      finalizeCustomMatch();
+      return true;
     }
     NET.pickDuration = dur;
     NET.pickDeadline = Date.now() + dur * 1000;
@@ -1366,7 +1466,7 @@ var NET = window.NET = {
   };
 
   NET.lockBlindPick = function (heroId) {
-    if (!NET.isOnline() || NET.status !== "picking") return false;
+    if (!NET.isOnline() || NET.status !== "picking" || NET.isSpectator()) return false;
     if (NET.localLocked) return false;
     if (heroId && typeof ARCHETYPES !== "undefined" && ARCHETYPES[heroId]) {
       NET._localPickHero = heroId;

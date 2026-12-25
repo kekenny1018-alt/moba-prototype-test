@@ -384,8 +384,8 @@ function renderMatchInfoModal() {
   ["blue", "red"].forEach(function (team) {
     G.heroes.forEach(function (h) {
       if (h.team !== team) return;
-      var isMe = h === G.player;
-      var lbl = (team === "blue" ? "藍方" : "紅方") + (isMe ? "（我方）" : (h.isBot ? "（標準電腦）" : (h.team === (G.player ? G.player.team : "blue") ? "（隊友）" : "（對手）")));
+      var isMe = !G.isSpectator && h === G.player;
+      var lbl = (team === "blue" ? "藍方" : "紅方") + (isMe ? "（我方）" : (h.isBot ? "（標準電腦）" : (G.isSpectator ? "" : (h.team === (G.player ? G.player.team : "blue") ? "（隊友）" : "（對手）"))));
       html += matchRowHtml(h, lbl, team, isMe);
     });
   });
@@ -761,14 +761,113 @@ function updateRespawnBar() {
   }).join("");
   bar.classList.remove("hidden");
 }
+var specLockSig = "";
+function syncSpectatorBodyClass() {
+  var isSpec = !!(typeof G !== "undefined" && G && G.isSpectator && G.mode !== "menu");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("spectator-mode", isSpec);
+  }
+  var hud = $("specHud");
+  if (hud) hud.classList.toggle("hidden", !isSpec);
+}
+function updateSpecHud(force) {
+  syncSpectatorBodyClass();
+  if (!G || !G.isSpectator || G.mode === "menu") return;
+  var zEl = $("specZoomVal");
+  if (zEl && typeof specCam !== "undefined") {
+    zEl.textContent = Math.round(specCam.zoom * 100) + "%";
+  }
+  var bar = $("specLockBar");
+  if (!bar) return;
+  var curLock = (typeof specCam !== "undefined" && specCam.lockSlotId) ? specCam.lockSlotId : "";
+  var list = (G.heroes || []).slice().sort(function (a, b) {
+    if (a.team !== b.team) return a.team === "blue" ? -1 : 1;
+    return String(a.slotId || "").localeCompare(String(b.slotId || ""));
+  });
+  var sig = curLock + "|" + list.map(function (h) {
+    return (h.slotId || "") + ":" + h.archetype + ":" + (h.alive ? "1" : "0");
+  }).join(",");
+  if (!force && sig === specLockSig) return;
+  specLockSig = sig;
+  bar.innerHTML = "";
+  var freeBtn = document.createElement("button");
+  freeBtn.type = "button";
+  freeBtn.className = "spec-lock-btn is-free" + (!curLock ? " active" : "");
+  freeBtn.textContent = "🎥 自由視角";
+  freeBtn.addEventListener("click", function () {
+    if (typeof setSpecCamLock === "function") setSpecCamLock(null);
+    updateSpecHud(true);
+  });
+  bar.appendChild(freeBtn);
+  list.forEach(function (h) {
+    var arch = ARCHETYPES[h.archetype] || {};
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "spec-lock-btn " + (h.team === "blue" ? "is-blue" : "is-red") +
+      (curLock === h.slotId ? " active" : "") + (h.alive ? "" : " is-dead");
+    var nm = typeof shortHeroName === "function" ? shortHeroName(arch) : (h.name || h.archetype);
+    b.innerHTML = '<span class="spec-lock-slot">' + (h.slotId || "") + '</span><span>' + (arch.icon || "⚔️") + " " + nm + "</span>";
+    b.addEventListener("click", function () {
+      if (typeof setSpecCamLock === "function") setSpecCamLock(h.slotId);
+      updateSpecHud(true);
+    });
+    bar.appendChild(b);
+  });
+}
+function initSpecHudEvents() {
+  var hud = $("specHud");
+  if (hud) {
+    hud.addEventListener("touchstart", function (e) { e.stopPropagation(); }, { passive: true });
+    hud.addEventListener("touchmove", function (e) { e.stopPropagation(); }, { passive: true });
+    hud.addEventListener("pointerdown", function (e) { e.stopPropagation(); }, { passive: true });
+  }
+  if ($("btnSpecZoomOut")) {
+    $("btnSpecZoomOut").addEventListener("click", function () {
+      if (typeof adjustSpecCamZoom === "function") adjustSpecCamZoom(-0.10);
+      updateSpecHud(true);
+    });
+  }
+  if ($("btnSpecZoomIn")) {
+    $("btnSpecZoomIn").addEventListener("click", function () {
+      if (typeof adjustSpecCamZoom === "function") adjustSpecCamZoom(0.10);
+      updateSpecHud(true);
+    });
+  }
+  if ($("btnSpecZoomReset")) {
+    $("btnSpecZoomReset").addEventListener("click", function () {
+      if (typeof specCam !== "undefined") {
+        specCam.zoom = specCam.defaultZoom;
+        if (typeof adjustSpecCamZoom === "function") adjustSpecCamZoom(0);
+      }
+      updateSpecHud(true);
+    });
+  }
+  if (cv) {
+    cv.addEventListener("wheel", function (e) {
+      if (!G || !G.isSpectator || G.mode !== "playing") return;
+      e.preventDefault();
+      if (typeof adjustSpecCamZoom === "function") adjustSpecCamZoom(e.deltaY < 0 ? 0.08 : -0.08);
+      updateSpecHud(true);
+    }, { passive: false });
+  }
+}
+initSpecHudEvents();
+
 function updateHUD() {
-  if (!G || !G.player) return;
-  var p = G.player;
+  if (!G) return;
   updateScoreChip();
   updateRespawnBar();
+  updateNetHudBadge();
+  syncSpectatorBodyClass();
+  if (G.isSpectator) {
+    updateSpecHud();
+    if ($("deathBanner")) $("deathBanner").style.display = "none";
+    return;
+  }
+  if (!G.player) return;
+  var p = G.player;
   updateTrainQuickBtn();
   updateAiWatchUI();
-  updateNetHudBadge();
   updateUtilBar();   // 任務二十四：三鍵冷卻/吟唱（簽章髒檢查）
   updateStatusBar();   // 任務二十五：三鍵上方狀態圖示列（簽章髒檢查）
   var gVal = Math.floor(p.gold);
@@ -902,7 +1001,13 @@ function atkModeName(m) { return m === 1 ? "minion" : (m === 2 ? "tower" : "auto
    左鍵）設 true，pointerup/pointercancel/touchend/blur 與既有 atkHeld
    清除路徑同步設 false；render drawAttackRange 讀取。 */
 var attackPressed = false;
-function viewScale() { return clamp(Math.min(VW, VH) / 520, 0.58, 1.08); }
+function viewScale() {
+  var base = clamp(Math.min(VW, VH) / 520, 0.58, 1.08);
+  if (typeof G !== "undefined" && G && G.isSpectator && G.mode === "playing" && typeof specCam !== "undefined") {
+    return clamp(base * (specCam.zoom || specCam.defaultZoom || 0.78), 0.30, 1.25);
+  }
+  return base;
+}
 function mouseWorld() {
   var s = viewScale();
   return { x: G.cam.x + (input.mouseX - VW / 2) / s, y: G.cam.y + (input.mouseY - VH / 2) / s };
@@ -1236,6 +1341,7 @@ function isBlockedForFloatingJoy(target) {
         id === "shopBtn" || id === "settingsBtn" || id === "skills" || id === "joy" ||
         id === "trainQuickBtn" || id === "utilBar" ||
         id === "aiWatchBar" || id === "btnAiWatch" || id === "btnSimSpeed" ||
+        id === "specHud" || id === "specZoomBar" || id === "specLockBar" ||
         cls.indexOf("panel") !== -1 || cls.indexOf("overlay") !== -1 ||
         cls.indexOf("recBtn") !== -1 || cls.indexOf("skillBtn") !== -1 ||
         cls.indexOf("train-quick-btn") !== -1 || cls.indexOf("skill-up-hex") !== -1 ||
@@ -1306,6 +1412,7 @@ function initFloatingJoystickEvents(stage) {
     if (JOY_MODE !== "floating") return;
     if (e.pointerType !== "touch" && e.pointerType !== "pen") return;
     if (!G || G.mode !== "playing") return;
+    if (G.isSpectator) return;   // 裁判觀戰期間由畫布拖曳自由移動鏡頭
     if (G.player && !G.player.alive) return;   // 死亡期間由畫布拖曳自由移動鏡頭
     if (joyTouchId !== null) return;   // 左手已在控搖桿，右手去按技能/普攻
     if (isBlockedForFloatingJoy(e.target)) return;
@@ -1510,6 +1617,12 @@ function minimapEventToWorld(e) {
     e.stopPropagation();
     var w = minimapEventToWorld(e);
     if (!w) return;
+    if (G.isSpectator && typeof jumpSpecCamTo === "function") {
+      jumpSpecCamTo(w.x, w.y);
+      updateSpecHud(true);
+      try { mm.setPointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
     minimapPreview.active = true;
     minimapPreview.snapBack = false;
     minimapPreview.pointerId = e.pointerId;
@@ -1519,6 +1632,11 @@ function minimapEventToWorld(e) {
     try { mm.setPointerCapture(e.pointerId); } catch (err) {}
   });
   mm.addEventListener("pointermove", function (e) {
+    if (G && G.isSpectator && e.buttons !== 0 && typeof jumpSpecCamTo === "function") {
+      var ws = minimapEventToWorld(e);
+      if (ws) { jumpSpecCamTo(ws.x, ws.y); updateSpecHud(true); }
+      return;
+    }
     if (!minimapPreview.active || e.pointerId !== minimapPreview.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1552,6 +1670,7 @@ function isAtkBtnId(id) {
 document.querySelectorAll(".skillBtn").forEach(function (btn) {
   btn.addEventListener("pointerdown", function (e) {
     e.preventDefault();
+    if (G && G.isSpectator) return;
     if (e.pointerType === "touch" || e.pointerType === "pen") input.mouseActive = false;
     try { btn.setPointerCapture(e.pointerId); } catch (err) {}
     if (isAtkBtnId(btn.id)) {
@@ -1604,11 +1723,32 @@ document.querySelectorAll(".skillBtn").forEach(function (btn) {
   ab.addEventListener("touchcancel", function () { attackPressed = false; }, { passive: true });
   ab.addEventListener("blur", function () { attackPressed = false; input.atkMode = 0; });
 });
+function isSpecCamDragAllowed() {
+  return !!(G && G.mode === "playing" && G.isSpectator &&
+    typeof specCam !== "undefined" && (!minimapPreview || !minimapPreview.active));
+}
 function isDeathCamDragAllowed() {
-  return !!(G && G.mode === "playing" && G.player && !G.player.alive &&
+  return !!(G && G.mode === "playing" && !G.isSpectator && G.player && !G.player.alive &&
     typeof deathCam !== "undefined" && (!minimapPreview || !minimapPreview.active));
 }
 cv.addEventListener("pointermove", function (e) {
+  if (typeof specCam !== "undefined" && specCam.dragging && e.pointerId === specCam.pointerId) {
+    if (!G || G.mode !== "playing" || !G.isSpectator) {
+      if (typeof stopSpecCamDrag === "function") stopSpecCamDrag();
+      return;
+    }
+    e.preventDefault();
+    var ssp = toStagePoint(e.clientX, e.clientY);
+    var sdx = ssp.x - specCam.lastX, sdy = ssp.y - specCam.lastY;
+    specCam.lastX = ssp.x; specCam.lastY = ssp.y;
+    var ssc = Math.max(0.1, viewScale());
+    var scl = (typeof clampCamCoord === "function")
+      ? clampCamCoord(specCam.x - sdx / ssc, specCam.y - sdy / ssc)
+      : { x: specCam.x - sdx / ssc, y: specCam.y - sdy / ssc };
+    specCam.x = scl.x; specCam.y = scl.y;
+    G.cam.x = scl.x; G.cam.y = scl.y;
+    return;
+  }
   if (typeof deathCam !== "undefined" && deathCam.dragging && e.pointerId === deathCam.pointerId) {
     if (!G || G.mode !== "playing" || !G.player || G.player.alive) {
       if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
@@ -1631,6 +1771,29 @@ cv.addEventListener("pointermove", function (e) {
   input.mouseX = sp.x; input.mouseY = sp.y; input.mouseActive = true;
 });
 cv.addEventListener("pointerdown", function (e) {
+  if (isSpecCamDragAllowed()) {
+    var canSBtn = (e.pointerType === "touch" || e.pointerType === "pen") || e.button === 0 || e.button === 2;
+    if (!canSBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (specCam.lockSlotId && typeof setSpecCamLock === "function") {
+      setSpecCamLock(null);
+      updateSpecHud(true);
+    } else if (!specCam.active) {
+      var scl0 = (typeof clampCamCoord === "function")
+        ? clampCamCoord(G.cam.x, G.cam.y)
+        : { x: G.cam.x, y: G.cam.y };
+      specCam.active = true;
+      specCam.x = scl0.x; specCam.y = scl0.y;
+    }
+    var ssp0 = toStagePoint(e.clientX, e.clientY);
+    specCam.dragging = true;
+    specCam.pointerId = e.pointerId;
+    specCam.lastX = ssp0.x;
+    specCam.lastY = ssp0.y;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    return;
+  }
   if (isDeathCamDragAllowed()) {
     var canBtn = (e.pointerType === "touch" || e.pointerType === "pen") || e.button === 0 || e.button === 2;
     if (!canBtn) return;
@@ -1652,6 +1815,7 @@ cv.addEventListener("pointerdown", function (e) {
     try { cv.setPointerCapture(e.pointerId); } catch (err) {}
     return;
   }
+  if (G && G.isSpectator) return;
   if (e.pointerType !== "mouse" || e.button !== 0) return;
   var sp = toStagePoint(e.clientX, e.clientY);
   input.mouseX = sp.x; input.mouseY = sp.y; input.mouseActive = true;
@@ -1665,6 +1829,10 @@ cv.addEventListener("pointerdown", function (e) {
   }
 });
 function onDeathCamDragEnd(e) {
+  if (typeof specCam !== "undefined" && specCam.dragging &&
+      (e.pointerId == null || e.pointerId === specCam.pointerId)) {
+    if (typeof stopSpecCamDrag === "function") stopSpecCamDrag();
+  }
   if (typeof deathCam !== "undefined" && deathCam.dragging &&
       (e.pointerId == null || e.pointerId === deathCam.pointerId)) {
     if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
@@ -1693,6 +1861,10 @@ window.addEventListener("keydown", function (e) {
   }
   if (e.code === "KeyM") { toggleSound(); return; }
   if (G.mode === "playing") {
+    if (G.isSpectator) {
+      if (e.code === "KeyP" || e.code === "Escape") openPause("pause");
+      return;
+    }
     var skillKey = { KeyQ: "q", Digit1: "q", KeyF: "w", Digit2: "w",
                      KeyE: "e", Digit3: "e", KeyR: "r", Digit4: "r" }[e.code];
     // 任務二十：Alt+Q/W/E/R 直接點技（不進瞄準）
@@ -1749,6 +1921,7 @@ window.addEventListener("blur", function () {
   if (!isOnlineLockstep() && G && G.player && typeof clearAtkChase === "function") clearAtkChase(G.player);
   endAim(false); resetFloatingJoy(); resetMinimapPreview();
   if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
+  if (typeof stopSpecCamDrag === "function") stopSpecCamDrag();
 });
 document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
 document.addEventListener("dblclick", function (e) { e.preventDefault(); });
@@ -1813,7 +1986,8 @@ function renderHsHeroGrid() {
   if (!grid) return;
   grid.innerHTML = "";
   var curPick = (hsState.mode !== "online" && hsState.step === 2) ? hsState.redHero : hsState.previewId;
-  var locked = !!(hsState.mode === "online" && (hsState.locked || (typeof NET !== "undefined" && NET.localLocked)));
+  var isSpecPick = !!(hsState.mode === "online" && typeof NET !== "undefined" && typeof NET.isSpectator === "function" && NET.isSpectator());
+  var locked = isSpecPick || !!(hsState.mode === "online" && (hsState.locked || (typeof NET !== "undefined" && NET.localLocked)));
   if (hsState.mode !== "online" && hsState.step === 2) {
     var rndBtn = document.createElement("button");
     rndBtn.type = "button";
@@ -1944,16 +2118,22 @@ function renderHsRight() {
   }
 
   if (isOnline) {
+    var isSpecNow = !!(typeof NET !== "undefined" && typeof NET.isSpectator === "function" && NET.isSpectator());
     var netLocLock = !!(typeof NET !== "undefined" && NET.localLocked);
     var prog = (typeof NET !== "undefined" && typeof NET.getLockProgress === "function")
       ? NET.getLockProgress() : { locked: netLocLock ? 1 : 0, total: 2 };
     var counts = (typeof NET !== "undefined" && typeof NET.getSlotCounts === "function")
       ? NET.getSlotCounts() : { blue: 1, red: 1, bots: 0, modeLabel: "1v1" };
-    var myDisp = (typeof NET !== "undefined" && NET.localName) ? NET.localName : (myTeam === "blue" ? "藍方玩家" : "紅方玩家");
-    var allySub = myDisp + "（你 · " + (typeof NET !== "undefined" && NET.localSlotId ? NET.localSlotId : "") + "）";
-    var foeSub = "盲選進度 " + prog.locked + "/" + prog.total + (counts.bots > 0 ? " · 含電腦 " + counts.bots : "");
-    fillSlot(myTeam, myTeam === "blue" ? blueId : redId, netLocLock, allySub, false);
-    fillSlot(myTeam === "blue" ? "red" : "blue", null, prog.locked >= prog.total, foeSub, true);
+    if (isSpecNow) {
+      fillSlot("blue", null, prog.locked >= prog.total, "裁判觀戰中（等待對戰玩家）", true);
+      fillSlot("red", null, prog.locked >= prog.total, "盲選進度 " + prog.locked + "/" + prog.total + (counts.bots > 0 ? " · 含電腦 " + counts.bots : ""), true);
+    } else {
+      var myDisp = (typeof NET !== "undefined" && NET.localName) ? NET.localName : (myTeam === "blue" ? "藍方玩家" : "紅方玩家");
+      var allySub = myDisp + "（你 · " + (typeof NET !== "undefined" && NET.localSlotId ? NET.localSlotId : "") + "）";
+      var foeSub = "盲選進度 " + prog.locked + "/" + prog.total + (counts.bots > 0 ? " · 含電腦 " + counts.bots : "");
+      fillSlot(myTeam, myTeam === "blue" ? blueId : redId, netLocLock, allySub, false);
+      fillSlot(myTeam === "blue" ? "red" : "blue", null, prog.locked >= prog.total, foeSub, true);
+    }
   } else {
     fillSlot("blue", blueId, hsState.step === 2, "我方出戰", false);
     fillSlot("red", redId, false, hsState.step === 2 ? "電腦出戰" : "待挑選對手", false);
@@ -1968,10 +2148,14 @@ function renderHsRight() {
   var btn = $("btnHsPrimary");
   if (!btn) return;
   if (isOnline) {
+    var isSpecBtn = !!(typeof NET !== "undefined" && typeof NET.isSpectator === "function" && NET.isSpectator());
     var lockedNow = !!(typeof NET !== "undefined" && NET.localLocked);
     var progBtn = (typeof NET !== "undefined" && typeof NET.getLockProgress === "function")
       ? NET.getLockProgress() : { locked: lockedNow ? 1 : 0, total: 2 };
-    if (lockedNow) {
+    if (isSpecBtn) {
+      btn.disabled = true;
+      btn.textContent = "⚖️ 裁判觀戰席（等待對戰玩家 " + progBtn.locked + "/" + progBtn.total + "）";
+    } else if (lockedNow) {
       btn.disabled = true;
       btn.textContent = (progBtn.locked >= progBtn.total) ? "⚔️ 即將進入戰場…" : ("✔ 已鎖定（" + progBtn.locked + "/" + progBtn.total + "）");
     } else if (!hsState.previewId) {
@@ -1996,12 +2180,19 @@ function renderHsRight() {
 }
 
 function renderHeroSelect() {
+  var hsModeLbl = "打電腦";
+  if (hsState.mode === "online") {
+    var hc = (typeof NET !== "undefined" && typeof NET.getSlotCounts === "function") ? NET.getSlotCounts() : { modeLabel: "3v3" };
+    hsModeLbl = (typeof NET !== "undefined" && typeof NET.isSpectator === "function" && NET.isSpectator())
+      ? ("裁判觀戰 · " + hc.modeLabel)
+      : ("線上 " + hc.modeLabel + " 盲選");
+  } else if (hsState.mode === "training") hsModeLbl = "訓練場";
   if ($("hsModePill")) {
-    $("hsModePill").textContent = hsState.mode === "online" ? "線上 1v1 盲選"
-      : (hsState.mode === "training" ? "訓練場" : "打電腦");
+    $("hsModePill").textContent = hsModeLbl;
   }
   if ($("hsTitle")) {
-    $("hsTitle").textContent = hsState.mode === "online" ? "60 秒盲選英雄"
+    $("hsTitle").textContent = hsState.mode === "online"
+      ? ((typeof NET !== "undefined" && typeof NET.isSpectator === "function" && NET.isSpectator()) ? "裁判席等待開戰" : "60 秒盲選英雄")
       : (hsState.step === 1 ? "第一步：選擇我方英雄" : "第二步：選擇電腦對手與難度");
   }
   if ($("hsLeftHead")) {
@@ -2250,7 +2441,9 @@ function enterVsTransition(modeLabel, onReady) {
   ["blue", "red"].forEach(function (team) {
     var box = $(team === "blue" ? "vsBlueCards" : "vsRedCards");
     box.innerHTML = "";
-    G.heroes.forEach(function (h) { if (h.team === team) box.appendChild(buildVsCard(h)); });
+    var cnt = 0;
+    G.heroes.forEach(function (h) { if (h.team === team) { box.appendChild(buildVsCard(h)); cnt++; } });
+    box.classList.toggle("vs-3", cnt >= 3);
   });
   var fill = $("vsBarFill"), tag = $("vsModeTag");
   var t0 = performance.now();
@@ -2369,10 +2562,20 @@ function startOnlineGame(matchConfigOrTeam, blueArch, redArch, seed) {
   var blueCount = G.heroes.filter(function (h) { return h.team === "blue"; }).length;
   var redCount = G.heroes.filter(function (h) { return h.team === "red"; }).length;
   var modeText = blueCount + "v" + redCount;
-  G.heroId = G.player.archetype;
-  selectedHero = G.heroId;
-  G.cam.x = G.player.x;
-  G.cam.y = G.player.y;
+  if (G.isSpectator) {
+    G.heroId = (G.heroes[0] && G.heroes[0].archetype) || "ranged";
+    var midStart = lanePoint(LANE.midS, 0);
+    G.cam.x = midStart.x; G.cam.y = midStart.y;
+    if (typeof resetSpecCam === "function") resetSpecCam();
+    specCam.active = true;
+    specCam.x = midStart.x; specCam.y = midStart.y;
+    specLockSig = "";
+  } else if (G.player) {
+    G.heroId = G.player.archetype;
+    selectedHero = G.heroId;
+    G.cam.x = G.player.x;
+    G.cam.y = G.player.y;
+  }
   hideOverlays(true);
   closeMatchInfo();
   endAim(false);
@@ -2385,13 +2588,22 @@ function startOnlineGame(matchConfigOrTeam, blueArch, redArch, seed) {
   resetKillBanner();
   scoreSig = ""; goldPrev = -1; statusSig = ""; skillRankSig = ""; lastRecSig = ""; netBadgeSig = ""; respawnBarSig = "";
   resetCdVisualCache();
-  updateSkillButtons(G.heroId);
+  if (!G.isSpectator) updateSkillButtons(G.heroId);
+  syncSpectatorBodyClass();
   updateHUD();
-  enterVsTransition("線上自訂 " + modeText, function () {
-    if (typeof NET !== "undefined" && NET.isOnline()) emitLocalLockstepTurn(NET.inputDelay);
-    announce("🌐 線上自訂 " + modeText + " 開始", "摧毀敵方主堡，奪取勝利！");
+  enterVsTransition((G.isSpectator ? "裁判觀戰 " : "線上自訂 ") + modeText, function () {
+    if (typeof NET !== "undefined" && NET.isOnline()) {
+      if (G.isSpectator) {
+        if (NET.isHost() && typeof NET.advanceHostSpectatorTick === "function") NET.advanceHostSpectatorTick(NET.inputDelay);
+      } else {
+        emitLocalLockstepTurn(NET.inputDelay);
+      }
+    }
+    announce(G.isSpectator ? ("⚖️ 裁判觀戰 " + modeText) : ("🌐 線上自訂 " + modeText + " 開始"),
+      G.isSpectator ? "全視野已開啟，拖曳畫面或點底部目標鎖定觀察戰局" : "摧毀敵方主堡，奪取勝利！");
     feed("🌐 連線自訂對戰 " + modeText + "（" + (typeof NET !== "undefined" ? NET.lockstepHz : 30) + "Hz Lockstep）已啟動");
-    feed(G.player.team === "blue" ? "🔵 你目前位於藍方陣營" : "🔴 你目前位於紅方陣營");
+    if (G.isSpectator) feed("⚖️ 你目前位於裁判觀戰席（全視野・不參戰）");
+    else if (G.player) feed(G.player.team === "blue" ? "🔵 你目前位於藍方陣營" : "🔴 你目前位於紅方陣營");
     beep(523, 0.15, "triangle", 0.07); setTimeout(function () { beep(784, 0.2, "triangle", 0.07); }, 120);
     updateHUD();
   });
@@ -2417,6 +2629,9 @@ function toMenu(skipNetLeave) {
   resetFloatingJoy();
   resetMinimapPreview();
   if (typeof resetDeathCam === "function") resetDeathCam();
+  if (typeof resetSpecCam === "function") resetSpecCam();
+  specLockSig = "";
+  syncSpectatorBodyClass();
   hideOverlays();
   lastRecSig = "";
   updateSkillButtons(selectedHero);
@@ -2461,8 +2676,9 @@ function endGame(winner) {
   if (G.mode === "ended" || G.training) return;
   G.mode = "ended"; G.winner = winner;
   resetFloatingJoy();
+  var isSpecEnd = !!G.isSpectator;
   var myTeam = (G.player && G.player.team) ? G.player.team : "blue";
-  var win = winner === myTeam;
+  var win = !isSpecEnd && winner === myTeam;
   if (!(KB_DOM && KB_DOM.el && KB_DOM.el.classList.contains("show"))) {
     enqueueKillBanner({
       killerArch: null,
@@ -2473,22 +2689,27 @@ function endGame(winner) {
       victimBadge: "nexus",
       victimTeam: enemyOf(winner),
       victimName: "主堡",
-      label: win ? "主堡告捷" : "主堡淪陷",
-      tag: win ? "敵方主堡已摧毀" : "我方主堡已摧毀",
+      label: isSpecEnd ? (TEAM[winner].name + "方勝利") : (win ? "主堡告捷" : "主堡淪陷"),
+      tag: isSpecEnd ? (TEAM[enemyOf(winner)].name + "方主堡已摧毀") : (win ? "敵方主堡已摧毀" : "我方主堡已摧毀"),
       tone: winner,
       showSlash: true,
       durMs: 2800
     });
   }
-  sfx(win ? "win" : "lose");
+  sfx((isSpecEnd || win) ? "win" : "lose");
   if (!reducedMotion) G.cam.shake = 14;
   setTimeout(function () {
     if (G.mode !== "ended") return;
-    $("endTitle").textContent = win ? "🏆 勝利！" : "💀 敗北";
-    $("endTitle").style.color = win ? "#ffd97a" : "#ff8fa0";
+    if (isSpecEnd) {
+      $("endTitle").textContent = "⚖️ " + TEAM[winner].name + "方獲勝！";
+      $("endTitle").style.color = winner === "blue" ? "#7dd3fc" : "#fda4af";
+    } else {
+      $("endTitle").textContent = win ? "🏆 勝利！" : "💀 敗北";
+      $("endTitle").style.color = win ? "#ffd97a" : "#ff8fa0";
+    }
     var blueN = G.heroes.filter(function (h) { return h.team === "blue"; }).length;
     var redN = G.heroes.filter(function (h) { return h.team === "red"; }).length;
-    $("endText").textContent = (win ? "敵方主堡已被摧毀，漂亮的一局！" : "我方主堡已被摧毀，再挑戰一次吧。") +
+    $("endText").textContent = (isSpecEnd ? (TEAM[enemyOf(winner)].name + "方主堡已被摧毀，對局結束。") : (win ? "敵方主堡已被摧毀，漂亮的一局！" : "我方主堡已被摧毀，再挑戰一次吧。")) +
       (G.online ? ("（線上自訂 " + blueN + "v" + redN + "）") : "（難度：" + G.diff.label + "）");
     if ($("endMatchup")) {
       var fmtSide = function (team) {
@@ -2502,9 +2723,9 @@ function endGame(winner) {
       $("endMatchup").textContent = fmtSide("blue") + "  VS  " + fmtSide("red");
     }
     $("endTime").textContent = fmtTime(G.time);
-    $("endKills").textContent = G.player.kills;
-    $("endDeaths").textContent = G.player.deaths;
-    $("endLevel").textContent = G.player.level;
+    $("endKills").textContent = isSpecEnd ? (G.kills.blue + ":" + G.kills.red) : G.player.kills;
+    $("endDeaths").textContent = isSpecEnd ? "觀戰" : G.player.deaths;
+    $("endLevel").textContent = isSpecEnd ? "裁判" : G.player.level;
     $("btnAgain").style.display = G.online ? "none" : "";
     $("endOverlay").classList.add("show");
   }, 1200);
@@ -3403,6 +3624,7 @@ function updateLockstepTick(turnPair, stepDt) {
 }
 function emitLocalLockstepTurn(targetTick) {
   if (typeof NET === "undefined" || !NET.isOnline() || !G) return;
+  if (G.isSpectator || !G.player) return;
   var p = G.player;
   var canAct = !!(p && p.alive && !isStunned(p) && !isSleeping(p) &&
     !kongLocked(p) && !p.peachChannelR && !p.samusBeam && !p.meleeRWindup && !p.yoneRWindup && !p.brickEWindup && !p.brickRChannel && !p.brickHookActive && (p.castLockTimer || 0) <= 0 && G.time >= (p.nirvanaUntil || 0));
@@ -3436,7 +3658,15 @@ function stepOnlineLockstep(renderDt) {
     lockstepAccum = Math.min(stepDt * 3, lockstepAccum + renderDt * 0.25);
   }
   while (NET.sentUpTo < (G.tick || 0) + delay) {
-    emitLocalLockstepTurn(NET.sentUpTo + 1);
+    if (G.isSpectator) {
+      if (NET.isHost() && typeof NET.advanceHostSpectatorTick === "function") {
+        if (!NET.advanceHostSpectatorTick(NET.sentUpTo + 1)) break;
+      } else {
+        break;
+      }
+    } else {
+      emitLocalLockstepTurn(NET.sentUpTo + 1);
+    }
   }
   var steps = 0;
   var waitedThisFrame = false;
@@ -3460,7 +3690,15 @@ function stepOnlineLockstep(renderDt) {
     lockstepAccum -= stepDt;
     steps++;
     while (NET.sentUpTo < G.tick + delay) {
-      emitLocalLockstepTurn(NET.sentUpTo + 1);
+      if (G.isSpectator) {
+        if (NET.isHost() && typeof NET.advanceHostSpectatorTick === "function") {
+          if (!NET.advanceHostSpectatorTick(NET.sentUpTo + 1)) break;
+        } else {
+          break;
+        }
+      } else {
+        emitLocalLockstepTurn(NET.sentUpTo + 1);
+      }
     }
   }
   if (typeof NET.recordLockstepFrame === "function") {

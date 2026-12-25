@@ -26,13 +26,71 @@ function stopDeathCamDrag() {
   deathCam.dragging = false;
   deathCam.pointerId = null;
 }
+/* v1.2 任務 2：裁判觀戰自由鏡頭（預設拉遠、滾輪/按鈕縮放、拖曳平移、單英雄鎖定切換） */
+var specCam = {
+  active: false,
+  zoom: 0.78,
+  defaultZoom: 0.78,
+  minZoom: 0.45,
+  maxZoom: 1.15,
+  lockSlotId: null,
+  dragging: false,
+  pointerId: null,
+  lastX: 0, lastY: 0,
+  x: 0, y: 0,
+  gameRef: null
+};
+function resetSpecCam() {
+  specCam.active = false;
+  specCam.zoom = specCam.defaultZoom;
+  specCam.lockSlotId = null;
+  specCam.dragging = false;
+  specCam.pointerId = null;
+}
+function stopSpecCamDrag() {
+  specCam.dragging = false;
+  specCam.pointerId = null;
+}
+function setSpecCamLock(slotId) {
+  if (slotId) {
+    specCam.lockSlotId = slotId;
+  } else {
+    if (specCam.lockSlotId && G && G.cam) {
+      var cl = clampCamCoord(G.cam.x, G.cam.y);
+      specCam.x = cl.x; specCam.y = cl.y;
+    }
+    specCam.lockSlotId = null;
+  }
+}
+function adjustSpecCamZoom(delta) {
+  specCam.zoom = clamp(Math.round((specCam.zoom + delta) * 100) / 100, specCam.minZoom, specCam.maxZoom);
+  if (G && G.cam) {
+    var cl = clampCamCoord(specCam.active ? specCam.x : G.cam.x, specCam.active ? specCam.y : G.cam.y);
+    specCam.x = cl.x; specCam.y = cl.y;
+    G.cam.x = cl.x; G.cam.y = cl.y;
+  }
+  return specCam.zoom;
+}
+function jumpSpecCamTo(wx, wy) {
+  specCam.lockSlotId = null;
+  specCam.active = true;
+  var cl = clampCamCoord(wx, wy);
+  specCam.x = cl.x; specCam.y = cl.y;
+  if (G && G.cam) { G.cam.x = cl.x; G.cam.y = cl.y; }
+}
+function getRenderObserverTeam() {
+  if (typeof G !== "undefined" && G && G.isSpectator) return "spec";
+  return (typeof G !== "undefined" && G && G.player && G.player.team) ? G.player.team : "blue";
+}
 function updateCamera(dt) {
   if (deathCam.gameRef !== G) { resetDeathCam(); deathCam.gameRef = G; }
+  if (specCam.gameRef !== G) { resetSpecCam(); specCam.gameRef = G; }
   var p = G.player;
-  var tx = p.x, ty = p.y;
+  var tx = p ? p.x : G.cam.x, ty = p ? p.y : G.cam.y;
   var instantSnap = false;
   if (G.mode === "menu") {
     resetDeathCam();
+    resetSpecCam();
     var mp0 = lanePoint(LANE.midS + Math.sin(performance.now() / 5200) * 520, 0);
     tx = mp0.x; ty = mp0.y;
   }   // 選單沿斜向主軸平移（不偏移）
@@ -42,9 +100,34 @@ function updateCamera(dt) {
     ty = clamp(minimapPreview.y, 0, WORLD.h);
     instantSnap = true;
   }
+  else if (G.isSpectator) {
+    if (!specCam.active) {
+      var mid0 = lanePoint(LANE.midS, 0);
+      var clS = clampCamCoord(mid0.x, mid0.y);
+      specCam.active = true;
+      specCam.x = clS.x;
+      specCam.y = clS.y;
+    }
+    var lockedHero = null;
+    if (specCam.lockSlotId && G.heroes) {
+      for (var shi = 0; shi < G.heroes.length; shi++) {
+        if (G.heroes[shi].slotId === specCam.lockSlotId) { lockedHero = G.heroes[shi]; break; }
+      }
+    }
+    if (lockedHero) {
+      tx = lockedHero.x;
+      ty = lockedHero.y;
+      specCam.x = lockedHero.x;
+      specCam.y = lockedHero.y;
+    } else {
+      tx = specCam.x;
+      ty = specCam.y;
+      if (specCam.dragging) instantSnap = true;
+    }
+  }
   // 任務十一：瞄準猩猩 R（全場支援）時相機 lerp 至落點預覽，看得見遠處警戒圈；
   // 放開施放/取消後 aiming 清除，目標點回玩家，平滑跟回（下方邊界夾制照常套用，不偏移）
-  else if (aiming && aiming.key === "r" && p.archetype === "kong" && p.alive && aiming.aim) {
+  else if (p && aiming && aiming.key === "r" && p.archetype === "kong" && p.alive && aiming.aim) {
     tx = clamp(aiming.aim.x, 0, WORLD.w);
     ty = clamp(aiming.aim.y, 0, WORLD.h);
   }
@@ -62,7 +145,7 @@ function updateCamera(dt) {
     ty = deathCam.y;
     if (deathCam.dragging) instantSnap = true;
   }
-  else {
+  else if (p) {
     // 復活瞬間清除死亡拖曳偏移並立即拉回跟隨玩家
     if (deathCam.active) {
       resetDeathCam();
@@ -609,7 +692,7 @@ function drawStructure(s, now) {
     });
     return;
   }
-  var localTeam = (G && G.player && G.player.team) ? G.player.team : "blue";
+  var localTeam = getRenderObserverTeam();
   var structVis = s.team === localTeam || (typeof isPointVisibleToTeam !== "function") || isPointVisibleToTeam(localTeam, s.x, s.y);
   // 任務二十一/六十二：防禦塔與主堡攻擊範圍常態顯示（迷霧中隱藏動態範圍與鎖定提示，保留建築本體輪廓）
   var sRange = structureRange(s);
@@ -3824,6 +3907,19 @@ function drawHero(h, now) {
   } else {
     drawHeroVectorBody(h, col, now);
   }
+  if (G && G.isSpectator && inBushHidden) {
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = "rgba(134, 239, 172, 0.88)";
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.ellipse(0, 2, 30, 34, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = "13px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("🌿", 22, -26);
+    ctx.restore();
+  }
   if (h.archetype === "assassin" && (h.yoneQStacks || 0) > 0 && G.time < (h.yoneQStackUntil || 0)) {
     var ys = h.yoneQStacks;
     if (ys >= 2) {
@@ -4111,7 +4207,7 @@ function drawHero(h, now) {
 /* 任務十森喜鋼預警：E 矩形槌擊警戒框（任務十三鎖定 ox/oy/angle，任務二十四 136x112 依前搖進度填滿）、
    R 發射器圓環/吟唱進度 + 落點警戒圈（半徑 170，cast/fly 皆顯示） */
 function drawKongTelegraphs(now) {
-  var localTeam = (G && G.player && G.player.team) ? G.player.team : "blue";
+  var localTeam = getRenderObserverTeam();
   G.heroes.forEach(function (h) {
     if (!h.alive) return;
     var isAlly = (h.team === localTeam);
@@ -4329,7 +4425,7 @@ function drawAttackRange(now) {
   ctx.restore();
 }
 function drawAimIndicator(now) {
-  if (!aiming || G.mode !== "playing" || !G.player.alive) return;
+  if (!aiming || G.mode !== "playing" || !G.player || !G.player.alive) return;
   var p = G.player;
   /* 任務二十五瞬移瞄準：玩家半徑 96 淡青虛線射程圈＋箭頭至落點＋落點圈
      （半徑 h.r）；computeFlickerTarget 與 castFlicker 同函式，預覽=實際。
@@ -4579,7 +4675,7 @@ function render(now) {
   ctx.scale(s, s);
   ctx.translate(-G.cam.x, -G.cam.y);
 
-  var localTeam = (G && G.player && G.player.team) ? G.player.team : "blue";
+  var localTeam = getRenderObserverTeam();
   if (typeof updateDeathFx === "function") updateDeathFx(now);
   drawMap(now);
   if (typeof drawBushes === "function") drawBushes(ctx, now, localTeam);
@@ -5427,13 +5523,13 @@ function render(now) {
   // 螢幕特效
   ctx.setTransform(dprX, 0, 0, dprY, 0, 0);
   var p = G.player;
-  if (G.mode === "playing" && p.alive && p.hp / p.maxHp < 0.3) {
+  if (G.mode === "playing" && p && p.alive && p.hp / p.maxHp < 0.3) {
     var vg = ctx.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * 0.34, VW / 2, VH / 2, Math.max(VW, VH) * 0.72);
     vg.addColorStop(0, "rgba(200,20,40,0)");
     vg.addColorStop(1, "rgba(200,20,40," + (0.34 + Math.sin(now / 210) * 0.1) + ")");
     ctx.fillStyle = vg; ctx.fillRect(0, 0, VW + 1, VH + 1);
   }
-  if (G.mode === "playing" && !p.alive) {
+  if (G.mode === "playing" && p && !p.alive) {
     ctx.fillStyle = "rgba(10,12,24,.45)";
     ctx.fillRect(0, 0, VW + 1, VH + 1);
   }
@@ -5454,7 +5550,7 @@ function drawMinimap() {
   mmx.strokeStyle = "#b39c72"; mmx.lineWidth = 210 * sx;
   mmx.beginPath(); mmx.moveTo(FOUNTAIN_POS.blue.x * sx, FOUNTAIN_POS.blue.y * sy);
   mmx.lineTo(FOUNTAIN_POS.red.x * sx, FOUNTAIN_POS.red.y * sy); mmx.stroke();
-  var localTeam = (G && G.player && G.player.team) ? G.player.team : "blue";
+  var localTeam = getRenderObserverTeam();
   var bridgeA = lanePoint(LANE.midS - 90, 0), bridgeB = lanePoint(LANE.midS + 90, 0);
   mmx.strokeStyle = "#8a6844"; mmx.lineWidth = 226 * sx;
   mmx.beginPath(); mmx.moveTo(bridgeA.x * sx, bridgeA.y * sy);
@@ -5514,9 +5610,9 @@ function drawMinimap() {
   G.heroes.forEach(function (h) {
     if (!h.alive) return;
     var mmStealthed = typeof sheikIsStealthed === "function" && sheikIsStealthed(h);
-    if (mmStealthed && !h.isPlayer) return;   // 任務三十四：敵方隱匿不顯示小地圖點
+    if (mmStealthed && !h.isPlayer && localTeam !== "spec") return;   // 任務三十四：敵方隱匿不顯示小地圖點（裁判可見）
     if (h.team !== localTeam && typeof canTeamSee === "function" && !canTeamSee(localTeam, h)) return;
-    var mmBushHidden = h.team === localTeam && typeof isUnitHiddenInBush === "function" && isUnitHiddenInBush(h);
+    var mmBushHidden = (h.team === localTeam || localTeam === "spec") && typeof isUnitHiddenInBush === "function" && isUnitHiddenInBush(h);
     mmx.globalAlpha = mmStealthed ? 0.35 : (mmBushHidden ? 0.62 : 1);
     mmx.fillStyle = TEAM[h.team].main;
     mmx.beginPath(); mmx.arc(h.x * sx, h.y * sy, 8, 0, Math.PI * 2); mmx.fill();

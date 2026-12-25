@@ -8,6 +8,13 @@ function rangedStackOnHit(source) {
   source.rangedStacks = Math.min(5, (source.rangedStacks || 0) + 1);
   source.rangedStackUntil = G.time + 3.5;
 }
+function camShakeNear(x, y, maxDist, amt) {
+  if (typeof reducedMotion !== "undefined" && reducedMotion) return;
+  if (!G) return;
+  var ref = G.player || G.cam;
+  if (!ref || !isFinite(ref.x) || !isFinite(ref.y)) return;
+  if (distXY(x, y, ref.x, ref.y) < maxDist) G.cam.shake = Math.max(G.cam.shake, amt);
+}
 function isKongFlying(u) { return !!(u && u.kongLaunch && u.kongLaunch.phase === "fly"); }
 /* 任務十二：移動鎖只剩 E 前搖與 R 發射器；Q 蓄力可慢移（heroStats 移速 x0.30）。
    普攻/其他技能在蓄力中仍由 basicAttack/castSkill 個別擋下。 */
@@ -725,8 +732,8 @@ function damage(target, amount, source, opts) {
     } else if (opts.skill) {
       addParticles(target.x, target.y - 10, 5, heroAccentColor(source), 165, 0.32, 3.8, "square");
     }
-    if (opts.isUlt && target.kind === "hero" && !reducedMotion && dist(target, G.player) < 760)
-      G.cam.shake = Math.max(G.cam.shake, 4.5);
+    if (opts.isUlt && target.kind === "hero")
+      camShakeNear(target.x, target.y, 760, 4.5);
   }
   // 任務二十六睡眠驚醒：受下一次 dealt>0（護盾全吸收 dealt=0 不醒）立即醒
   if (dealt > 0 && isSleeping(target)) {
@@ -1036,7 +1043,7 @@ function killUnit(target, source, opts) {
       if (source && source.kind === "hero") {
         gainGold(source, target.goldValue || 130, target);
         gainXp(source, target.xpValue || 145);
-        var localTeamM = (G.player && G.player.team) ? G.player.team : "blue";
+        var localTeamM = G.isSpectator ? "spec" : ((G.player && G.player.team) ? G.player.team : "blue");
         var srcVisM = source.isPlayer || typeof canTeamSee !== "function" || canTeamSee(localTeamM, source);
         if (target.buffType === "blue") {
           source.blueBuffUntil = G.time + BUFF_DURATION;
@@ -1265,7 +1272,8 @@ function killUnit(target, source, opts) {
       victimTeam: target.team,
       victimName: target.name,
       label: "防禦塔摧毀",
-      tag: destroyerTeamT === localTeamT ? ("摧毀敵方" + target.name) : ("我方" + target.name + "失守"),
+      tag: G.isSpectator ? (TEAM[destroyerTeamT].name + "方摧毀" + TEAM[target.team].name + "方" + target.name)
+        : (destroyerTeamT === localTeamT ? ("摧毀敵方" + target.name) : ("我方" + target.name + "失守")),
       tone: destroyerTeamT,
       showSlash: true,
       durMs: 2500
@@ -1340,8 +1348,8 @@ function killUnit(target, source, opts) {
         victimBadge: "nexus",
         victimTeam: target.team,
         victimName: "主堡",
-        label: destroyerTeamN === localTeamN ? "主堡告捷" : "主堡淪陷",
-        tag: destroyerTeamN === localTeamN ? "敵方主堡已摧毀" : "我方主堡已摧毀",
+        label: G.isSpectator ? (TEAM[destroyerTeamN].name + "方勝利") : (destroyerTeamN === localTeamN ? "主堡告捷" : "主堡淪陷"),
+        tag: G.isSpectator ? (TEAM[target.team].name + "方主堡已摧毀") : (destroyerTeamN === localTeamN ? "敵方主堡已摧毀" : "我方主堡已摧毀"),
         tone: destroyerTeamN,
         showSlash: true,
         durMs: 2800
@@ -2809,7 +2817,7 @@ function peachExplodeW(h) {
   addParticles(h.x, h.y - 8, 16, "#fde047", 180, 0.5, 4);
   if (hitAny) peachTriggerPassive(h);
   sfx("boom");
-  if (!reducedMotion && dist(h, G.player) < 700) G.cam.shake = Math.max(G.cam.shake, 6);
+  camShakeNear(h.x, h.y, 700, 6);
 }
 /* 任務二十六大桃子落點：周圍半徑 85–155、間隔 120 度；夾 WORLD、避建築
    碰撞與敵方泉水禁區，角度/半徑多組嘗試找合法點，找不到用推開後夾制點 */
@@ -3328,8 +3336,7 @@ function updateAoes(dt) {
       addParticles(a.x, a.y, 12, "#fde047", 170, 0.45, 4);
       G.aoes.push({ kind: "ring", x: a.x, y: a.y, r: a.r, t: 0, dur: 0.36, team: a.team });
       sfx("boom");
-      if (!reducedMotion && distXY(a.x, a.y, G.player.x, G.player.y) < 700)
-        G.cam.shake = Math.max(G.cam.shake, 5.5);
+      camShakeNear(a.x, a.y, 700, 5.5);
     }
     if (a.kind === "samusBomb" && !a.fired && a.t >= a.dur) {
       // 任務二十八變形球炸彈：引信 0.50s（任務三十）到期半徑 95 爆炸＋25% 緩速 1.2s
@@ -3349,8 +3356,7 @@ function updateAoes(dt) {
       addParticles(a.x, a.y, 40, "#f97316", 320, 0.6, 6);
       addParticles(a.x, a.y, 20, "#38bdf8", 220, 0.5, 5);
       sfx("boom");
-      if (!reducedMotion && distXY(a.x, a.y, G.player.x, G.player.y) < 700)
-        G.cam.shake = Math.max(G.cam.shake, 5);
+      camShakeNear(a.x, a.y, 700, 5);
     }
     if (a.t >= a.dur + ((a.kind === "meteor" || a.kind === "samusBomb") ? 0.25 : 0)) G.aoes.splice(i, 1);
   }
@@ -3393,7 +3399,7 @@ function updateHeroCommon(h, dt) {
         G.aoes.push({ kind: "ring", x: ew.x, y: ew.y, r: ew.r, t: 0, dur: 0.35, team: h.team });
         addParticles(ew.x, ew.y, 22, "#facc15", 240, 0.45, 4.5);
         sfx("boom");
-        if (!reducedMotion && dist(h, G.player) < 700) G.cam.shake = Math.max(G.cam.shake, 4.5);
+        camShakeNear(h.x, h.y, 700, 4.5);
       }
     }
   }
@@ -3483,7 +3489,7 @@ function updateHeroCommon(h, dt) {
         applyCastLock(h, 0.16);
         addParticles(h.x, h.y - 8, 28, "#e11d48", 320, 0.65, 5.5, "spark");
         sfx("boom");
-        if (!reducedMotion && dist(h, G.player) < 700) G.cam.shake = Math.max(G.cam.shake, 6.5);
+        camShakeNear(h.x, h.y, 700, 6.5);
       }
     }
   }
@@ -3700,7 +3706,7 @@ function updateHeroCommon(h, dt) {
         G.aoes.push({ kind: "whirl", x: h.x, y: h.y, r: mw.radius, t: 0, dur: 0.65, team: h.team, follow: h });
         addParticles(h.x, h.y, 26, TEAM[h.team].light, 340, 0.7, 5.5, "spark");
         sfx("boom");
-        if (!reducedMotion && dist(h, G.player) < 700) G.cam.shake = Math.max(G.cam.shake, 4.5);
+        camShakeNear(h.x, h.y, 700, 4.5);
       }
     }
   }
@@ -3809,8 +3815,7 @@ function updateHeroCommon(h, dt) {
       addParticles(segCx, segCy, LOW_FX ? 4 : 10, "#fde047", 220, 0.42, 4.5);
       addParticles(segCx, segCy, LOW_FX ? 3 : 7, "#78716c", 140, 0.6, 5.5);
       sfx("boom");
-      if (!reducedMotion && distXY(segCx, segCy, G.player.x, G.player.y) < 760)
-        G.cam.shake = Math.max(G.cam.shake, 4);
+      camShakeNear(segCx, segCy, 760, 4);
     }
     if (squad.t >= squad.dur) h.foxSquadron = null;
   }
@@ -3930,8 +3935,7 @@ function updateHeroCommon(h, dt) {
                      LOW_FX ? 3 : 6, "#d6a05a", 240, 0.55, 5);
       }
       sfx("boom");
-      if (!reducedMotion && distXY(h.x, h.y, G.player.x, G.player.y) < 700)
-        G.cam.shake = Math.max(G.cam.shake, 6);
+      camShakeNear(h.x, h.y, 700, 6);
     }
   }
   if (h.kongLaunch) {
@@ -3966,7 +3970,7 @@ function updateHeroCommon(h, dt) {
         G.aoes.push({ kind: "ring", x: h.x, y: h.y, r: 170, t: 0, dur: 0.5, team: h.team });
         addParticles(h.x, h.y - 8, 30, "#fb923c", 330, 0.75, 5.5, "spark");
         sfx("boom");
-        if (!reducedMotion && dist(h, G.player) < 760) G.cam.shake = Math.max(G.cam.shake, 5.5);
+        camShakeNear(h.x, h.y, 760, 5.5);
       }
     }
   }

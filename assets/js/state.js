@@ -254,6 +254,7 @@ function newGameState(diffKey, heroId) {
     diff: DIFFS[diffKey] || DIFFS.normal,
     diffKey: diffKey || "normal",
     heroId: ARCHETYPES[heroId] ? heroId : "ranged",
+    isSpectator: false,
     time: 0,
     waveTimer: 2.2, waveCount: 0,
     heroes: [], minions: [], structures: [], monsters: [], monster: null,
@@ -588,7 +589,7 @@ function setupWorld(diffKey, heroId, aiHeroId) {
 function getHeroSpawnPos(team, indexInTeam, teamCount) {
   var base = FOUNTAIN_POS[team] || FOUNTAIN_POS.blue;
   if (!teamCount || teamCount <= 1) return { x: base.x, y: base.y };
-  var step = 72;
+  var step = teamCount >= 3 ? 62 : 72;
   var offset = (indexInTeam - (teamCount - 1) * 0.5) * step;
   return {
     x: clamp(base.x + LANE.nx * offset, 46, WORLD.w - 46),
@@ -597,10 +598,20 @@ function getHeroSpawnPos(team, indexInTeam, teamCount) {
 }
 function setupCustomWorld(matchConfig, localPeerId) {
   var slots = (matchConfig && Array.isArray(matchConfig.slots)) ? matchConfig.slots : [];
-  var mySlot = slots.filter(function (s) { return !s.isBot && s.peerId === localPeerId; })[0] || slots[0];
+  var combatSlots = slots.filter(function (s) {
+    return s && (s.team === "blue" || s.team === "red") && s.heroId && ARCHETYPES[s.heroId];
+  });
+  var specList = (matchConfig && Array.isArray(matchConfig.spectators)) ? matchConfig.spectators : [];
+  var matchedHeroSlot = combatSlots.filter(function (s) { return !s.isBot && s.peerId === localPeerId; })[0] || null;
+  var isSpec = !matchedHeroSlot && (
+    specList.some(function (sp) { return sp && sp.peerId === localPeerId; }) ||
+    (typeof NET !== "undefined" && typeof NET.isSpectator === "function" && NET.isSpectator())
+  );
+  var mySlot = matchedHeroSlot || combatSlots[0];
   var diffKey = (matchConfig && matchConfig.diffKey) || "normal";
   G = newGameState(diffKey, (mySlot && mySlot.heroId) || "ranged");
   G.matchConfig = matchConfig || null;
+  G.isSpectator = !!isSpec;
   G.monsters = JUNGLE_CAMPS.map(makeMonster);
   if (typeof makeEpicMonster === "function") {
     var epicMon = makeEpicMonster();
@@ -610,15 +621,14 @@ function setupCustomWorld(matchConfig, localPeerId) {
   G.monster = G.monsters[0] || null;
   var teamTotals = { blue: 0, red: 0 };
   var teamSeen = { blue: 0, red: 0 };
-  slots.forEach(function (sl) { if (sl && (sl.team === "blue" || sl.team === "red")) teamTotals[sl.team]++; });
+  combatSlots.forEach(function (sl) { teamTotals[sl.team]++; });
   G.heroes = [];
   var localHero = null, firstEnemy = null;
-  slots.forEach(function (sl) {
-    if (!sl || !sl.heroId || !ARCHETYPES[sl.heroId]) return;
+  combatSlots.forEach(function (sl) {
     var team = sl.team === "red" ? "red" : "blue";
     var idx = teamSeen[team]++;
     var sp = getHeroSpawnPos(team, idx, teamTotals[team]);
-    var isMe = !sl.isBot && sl.peerId === localPeerId;
+    var isMe = !isSpec && !sl.isBot && sl.peerId === localPeerId;
     var h = makeHero(team, sl.heroId, sp.x, sp.y, isMe);
     h.slotId = sl.slotId;
     h.peerId = sl.peerId || null;
@@ -636,12 +646,21 @@ function setupCustomWorld(matchConfig, localPeerId) {
     G.heroes.push(h);
     if (isMe) localHero = h;
   });
-  if (!localHero) localHero = G.heroes[0];
-  firstEnemy = G.heroes.filter(function (h) { return localHero && h.team !== localHero.team; })[0] || G.heroes[1] || localHero;
-  G.player = localHero;
-  G.aiHero = firstEnemy;
-  G.aiHeroId = firstEnemy ? firstEnemy.archetype : G.heroId;
-  G.heroId = localHero ? localHero.archetype : G.heroId;
+  if (isSpec) {
+    G.player = null;
+    G.aiHero = G.heroes[0] || null;
+    G.heroId = (G.heroes[0] && G.heroes[0].archetype) || "ranged";
+    G.aiHeroId = (G.heroes[1] && G.heroes[1].archetype) || G.heroId;
+    var midP = lanePoint(LANE.midS, 0);
+    G.cam.x = midP.x; G.cam.y = midP.y;
+  } else {
+    if (!localHero) localHero = G.heroes[0];
+    firstEnemy = G.heroes.filter(function (h) { return localHero && h.team !== localHero.team; })[0] || G.heroes[1] || localHero;
+    G.player = localHero;
+    G.aiHero = firstEnemy;
+    G.aiHeroId = firstEnemy ? firstEnemy.archetype : G.heroId;
+    G.heroId = localHero ? localHero.archetype : G.heroId;
+  }
   G.structures = [
     makeStructure("blue", "nexus", 260, 2),
     makeStructure("blue", "tower", 695, 1),
@@ -651,7 +670,7 @@ function setupCustomWorld(matchConfig, localPeerId) {
     makeStructure("red", "nexus", LANE.len - 260, 2)
   ];
   G.heroes.forEach(function (h) { refreshHero(h, false); h.hp = h.maxHp; h.mp = h.maxMp; });
-  if (localHero) { G.cam.x = localHero.x; G.cam.y = localHero.y; }
+  if (!isSpec && localHero) { G.cam.x = localHero.x; G.cam.y = localHero.y; }
 }
 function nexusOf(team) { return G.structures.filter(function (s) { return s.team === team && s.kind === "nexus"; })[0]; }
 function towersOf(team) { return G.structures.filter(function (s) { return s.team === team && s.kind === "tower" && s.alive; }); }
