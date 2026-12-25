@@ -323,37 +323,45 @@ function updateScoreChip() {
   $("scoreRed").textContent = G.kills.red;
   $("gameTime").textContent = fmtTime(G.time);
 }
-function matchRowHtml(h, label, cls, isPlayer) {
-  var arch = ARCHETYPES[h.archetype];
-  var st = heroStats(h);
-  var xpTxt = isPlayer
-    ? " · XP " + (h.level >= MAX_LEVEL ? 100 : Math.min(100, Math.round(h.xp / Math.max(1, h.xpNext) * 100))) + "%"
-    : "";
+var matchInfoSig = "";
+function heroTotalGold(h) {
+  if (!h) return 0;
+  return Math.max(Math.floor(500 + (h.goldEarned || 0)), Math.floor(h.gold || 0));
+}
+function formatGoldNum(n) {
+  return String(Math.max(0, Math.floor(n || 0)));
+}
+function matchRowHtml(h, isMe) {
+  var arch = ARCHETYPES[h.archetype] || {};
   var slots = "", i, it;
   for (i = 0; i < 6; i++) {
-    it = h.items[i] ? itemById(h.items[i]) : null;
-    // 任務十七：6 格顯示圖示＋完整名＋shortTag，空欄淡色
+    it = (h.items && h.items[i]) ? itemById(h.items[i]) : null;
     slots += it
-      ? '<div class="mi-slot filled" title="' + it.name + '"><span class="mi-ic">' + it.icon +
-        '</span><span class="mi-full">' + it.name + '</span><span class="mi-tag">' +
-        (it.shortTag || "") + "</span></div>"
-      : '<div class="mi-slot empty"><span class="mi-ic">·</span>' +
-        '<span class="mi-full">空欄</span><span class="mi-tag">&nbsp;</span></div>';
+      ? '<div class="mi-item filled" title="' + it.name + '"><span class="mi-item-ic">' + it.icon + "</span></div>"
+      : '<div class="mi-item empty"></div>';
   }
   var safeEsc = typeof escapeHtml === "function" ? escapeHtml : function (s) { return String(s || ""); };
-  var heroShort = (typeof shortHeroName === "function" && arch) ? shortHeroName(arch) : h.name;
-  var customName = h.playerName || ((typeof G !== "undefined" && G && G.online) ? (typeof getTeamDefaultName === "function" ? getTeamDefaultName(h.team) : "") : "");
-  var nameHtml = customName
-    ? safeEsc(customName) + ' <span class="mi-hero-sub">（' + safeEsc(heroShort) + "）</span>"
-    : safeEsc(h.name);
-  return '<div class="mi-row ' + cls + '">' +
-    '<div class="mi-head"><span class="mi-name">' + arch.icon + " " + nameHtml + "</span>" +
-    '<span class="mi-lv">Lv.' + h.level + "</span>" +
-    '<span class="mi-kd">' + h.kills + "/" + h.deaths + " K/D</span></div>" +
-    '<div class="mi-meta">' + label + " · HP " + Math.max(0, Math.ceil(h.hp)) + "/" + Math.round(st.maxHp) +
-    " · MP " + Math.max(0, Math.ceil(h.mp)) + "/" + Math.round(st.maxMp) + xpTxt +
-    (h.alive ? "" : " · 復活中") + "</div>" +
-    '<div class="mi-items">' + slots + "</div></div>";
+  var heroShort = (typeof shortHeroName === "function" && arch.name) ? shortHeroName(arch) : (h.name || h.archetype);
+  var dispName = h.playerName ? safeEsc(h.playerName) : safeEsc(heroShort);
+  var deadCls = h.alive ? "" : " is-dead";
+  var deadSecHtml = h.alive ? "" : '<span class="mi-dead-sec">' + Math.ceil(Math.max(1, h.respawn || 0)) + "</span>";
+  var kdaStr = (h.kills || 0) + " / " + (h.deaths || 0) + " / " + (h.assists || 0);
+  var goldStr = "🪙 " + formatGoldNum(heroTotalGold(h));
+  var teamCls = h.team === "red" ? "red" : "blue";
+  return '<div class="mi-card ' + teamCls + (isMe ? " is-me" : "") + '">' +
+    '<div class="mi-av-wrap' + deadCls + '">' +
+    '<canvas class="mi-av-canvas" width="76" height="76" data-arch="' + safeEsc(h.archetype) + '" data-team="' + teamCls + '" data-ico="' + safeEsc(arch.icon || "⚔️") + '"></canvas>' +
+    '<span class="mi-lv-badge">' + (h.level || 1) + "</span>" +
+    deadSecHtml +
+    "</div>" +
+    '<div class="mi-card-body">' +
+    '<div class="mi-top-line">' +
+    '<span class="mi-name" title="' + safeEsc(heroShort) + '">' + dispName + "</span>" +
+    '<span class="mi-kda">' + kdaStr + "</span>" +
+    '<span class="mi-gold">' + goldStr + "</span>" +
+    "</div>" +
+    '<div class="mi-items-grid">' + slots + "</div>" +
+    "</div></div>";
 }
 function formatNetDiagLine() {
   if (typeof NET === "undefined" || typeof NET.getNetStats !== "function") return "";
@@ -370,26 +378,63 @@ function formatNetDiagLine() {
     " · 慢幀 " + ns.renderSlowFrames +
     " · 失配 " + ns.desyncCount;
 }
+function buildMatchInfoSig() {
+  if (!G || !G.heroes) return "";
+  var bD = (G.epic && G.epic.teamKills) ? (G.epic.teamKills.blue || 0) : 0;
+  var rD = (G.epic && G.epic.teamKills) ? (G.epic.teamKills.red || 0) : 0;
+  return (G.kills ? G.kills.blue : 0) + ":" + (G.kills ? G.kills.red : 0) + "|" + bD + ":" + rD + "|" +
+    G.heroes.map(function (h) {
+      return (h.heroId || h.archetype) + ":" + (h.level || 1) + ":" + (h.kills || 0) + "/" + (h.deaths || 0) + "/" + (h.assists || 0) +
+        ":" + heroTotalGold(h) + ":" + (h.alive ? "1" : ("0:" + Math.ceil(Math.max(1, h.respawn || 0)))) +
+        ":" + (h.items ? h.items.join(".") : "");
+    }).join(",");
+}
 function renderMatchInfoModal() {
   if (!G || !G.heroes || G.heroes.length < 2) return;
   var body = $("matchInfoBody");
   if (!body) return;
-  var isMulti = G.heroes.length > 2;
-  body.classList.toggle("mi-multi", isMulti);
+  matchInfoSig = buildMatchInfoSig();
+  var blueHeroes = G.heroes.filter(function (h) { return h.team === "blue"; });
+  var redHeroes = G.heroes.filter(function (h) { return h.team === "red"; });
+  var blueGold = 0, redGold = 0;
+  blueHeroes.forEach(function (h) { blueGold += heroTotalGold(h); });
+  redHeroes.forEach(function (h) { redGold += heroTotalGold(h); });
+  var blueDragons = (G.epic && G.epic.teamKills) ? (G.epic.teamKills.blue || 0) : 0;
+  var redDragons = (G.epic && G.epic.teamKills) ? (G.epic.teamKills.red || 0) : 0;
   var html = "";
   if (G.online && typeof NET !== "undefined" && typeof NET.getNetStats === "function") {
     var safeEsc = typeof escapeHtml === "function" ? escapeHtml : function (s) { return String(s || ""); };
     html += '<div class="mi-net-diag" id="miNetDiag">' + safeEsc(formatNetDiagLine()) + "</div>";
   }
-  ["blue", "red"].forEach(function (team) {
-    G.heroes.forEach(function (h) {
-      if (h.team !== team) return;
-      var isMe = !G.isSpectator && h === G.player;
-      var lbl = (team === "blue" ? "藍方" : "紅方") + (isMe ? "（我方）" : (h.isBot ? "（標準電腦）" : (G.isSpectator ? "" : (h.team === (G.player ? G.player.team : "blue") ? "（隊友）" : "（對手）"))));
-      html += matchRowHtml(h, lbl, team, isMe);
-    });
-  });
+  html += '<div class="mi-summary">' +
+    '<div class="mi-sum-side mi-sum-blue">' +
+    '<span class="mi-sum-stat mi-sum-dragon">🐉 <b>' + blueDragons + "</b></span>" +
+    '<span class="mi-sum-stat mi-sum-gold">🪙 <b>' + formatGoldNum(blueGold) + "</b></span>" +
+    "</div>" +
+    '<div class="mi-sum-score">' +
+    '<span class="mi-sc-blue">' + (G.kills ? G.kills.blue : 0) + "</span>" +
+    '<span class="mi-sc-vs">VS</span>' +
+    '<span class="mi-sc-red">' + (G.kills ? G.kills.red : 0) + "</span>" +
+    "</div>" +
+    '<div class="mi-sum-side mi-sum-red">' +
+    '<span class="mi-sum-stat mi-sum-gold">🪙 <b>' + formatGoldNum(redGold) + "</b></span>" +
+    '<span class="mi-sum-stat mi-sum-dragon">🐉 <b>' + redDragons + "</b></span>" +
+    "</div></div>";
+  html += '<div class="mi-board">';
+  html += '<div class="mi-col mi-col-blue">';
+  blueHeroes.forEach(function (h) { html += matchRowHtml(h, !G.isSpectator && h === G.player); });
+  html += "</div>";
+  html += '<div class="mi-col mi-col-red">';
+  redHeroes.forEach(function (h) { html += matchRowHtml(h, !G.isSpectator && h === G.player); });
+  html += "</div></div>";
   body.innerHTML = html;
+  if (typeof drawHeroPortraitCanvas === "function") {
+    var canvases = body.querySelectorAll("canvas.mi-av-canvas");
+    for (var ci = 0; ci < canvases.length; ci++) {
+      var cvEl = canvases[ci];
+      drawHeroPortraitCanvas(cvEl, cvEl.getAttribute("data-arch"), cvEl.getAttribute("data-team"), cvEl.getAttribute("data-ico") || "⚔️");
+    }
+  }
 }
 function openMatchInfo() {
   if (matchInfoOpen || !G || G.mode !== "playing") return;
@@ -397,8 +442,9 @@ function openMatchInfo() {
   input.atkHeld = attackPressed = false;
   resetFloatingJoy();
   matchInfoOpen = true;
+  matchInfoSig = "";
   if (!G.online) G.mode = "info";   // 線上模式不暫停場上同步；單機暫停場上邏輯與計時
-  renderMatchInfoModal();   // 開啟渲染一次，之後零 DOM 寫入
+  renderMatchInfoModal();
   $("matchInfoOverlay").classList.add("show");
   var chip = $("scoreChip");
   chip.classList.add("open");
@@ -407,6 +453,7 @@ function openMatchInfo() {
 function closeMatchInfo() {
   if (!matchInfoOpen) return;   // 已關閉不寫 DOM（新局/回選單自動關閉用）
   matchInfoOpen = false;
+  matchInfoSig = "";
   $("matchInfoOverlay").classList.remove("show");
   var chip = $("scoreChip");
   chip.classList.remove("open");
@@ -561,12 +608,16 @@ document.querySelectorAll(".util-btn").forEach(function (btn) {
     e.stopPropagation(); e.preventDefault();
     lastPointerUtil = Date.now();
     if (e.pointerType === "touch" || e.pointerType === "pen") input.mouseActive = false;
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
     if (kind === "flicker") {
-      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
       startAim("flicker", e.pointerType, e.pointerId, btn, e.clientX, e.clientY);
-    } else playerUtil(kind);
+      beginSkillTipPress("util", "flicker", e.pointerId, btn, e.clientX, e.clientY);
+    } else {
+      beginSkillTipPress("util", kind, e.pointerId, btn, e.clientX, e.clientY);
+    }
   });
   btn.addEventListener("pointermove", function (e) {
+    moveSkillTipPress(e.pointerId, e.clientX, e.clientY);
     if (kind === "flicker" && aiming && aiming.key === "flicker" &&
         aiming.pointerId === e.pointerId) {
       e.preventDefault();
@@ -574,18 +625,27 @@ document.querySelectorAll(".util-btn").forEach(function (btn) {
     }
   });
   btn.addEventListener("pointerup", function (e) {
-    if (kind === "flicker" && aiming && aiming.key === "flicker" &&
-        aiming.pointerId === e.pointerId) {
-      e.preventDefault();
-      lastPointerUtil = Date.now();
-      updateAimDrag(e.clientX, e.clientY, true);
-      endAim(true);
+    e.preventDefault();
+    lastPointerUtil = Date.now();
+    var tipShown = !!(skillTipPress && skillTipPress.pointerId === e.pointerId && skillTipPress.shown && !skillTipPress.dragged);
+    if (skillTipPress && skillTipPress.pointerId === e.pointerId) cancelSkillTipPress();
+    if (kind === "flicker") {
+      if (aiming && aiming.key === "flicker" && aiming.pointerId === e.pointerId) {
+        if (tipShown) endAim(false);
+        else {
+          updateAimDrag(e.clientX, e.clientY, true);
+          endAim(true);
+        }
+      }
+    } else if (!tipShown) {
+      playerUtil(kind);
     }
   });
   btn.addEventListener("pointercancel", function (e) {
+    lastPointerUtil = Date.now();
+    if (skillTipPress && skillTipPress.pointerId === e.pointerId) cancelSkillTipPress();
     if (kind === "flicker" && aiming && aiming.key === "flicker" &&
         aiming.pointerId === e.pointerId) {
-      lastPointerUtil = Date.now();
       endAim(false);
     }
   });
@@ -859,6 +919,9 @@ function updateHUD() {
   updateRespawnBar();
   updateNetHudBadge();
   syncSpectatorBodyClass();
+  if (matchInfoOpen && buildMatchInfoSig() !== matchInfoSig) {
+    renderMatchInfoModal();
+  }
   if (G.isSpectator) {
     updateSpecHud();
     if ($("deathBanner")) $("deathBanner").style.display = "none";
@@ -1043,6 +1106,149 @@ function playerCast(key) {
 
 /* ---------- 技能瞄準（按住顯示指示器、拖曳瞄準、放開施放） ---------- */
 var aiming = null;
+// v1.2 任務 4：拖曳取消施法區 & 長按技能說明卡片（純 UI 層，不影響幀同步與亂數）
+var cancelZoneEl = $("skillCancelZone");
+var cancelZoneTxtEl = cancelZoneEl ? cancelZoneEl.querySelector(".scz-txt") : null;
+var cancelZoneState = { show: false, active: false };
+var SKILL_LONG_PRESS_MS = 350;
+var SKILL_TIP_DEADZONE = 16;
+var skillTipEl = $("skillTipCard");
+var skillTipPress = null;
+
+function isCancelableAim(a) {
+  return !!(a && !a.kongCharge && !a.samusCharge && !a.samusBeamAim);
+}
+function setCancelZoneVisual(show, active) {
+  var s = !!show, a = s && !!active;
+  if (cancelZoneState.show === s && cancelZoneState.active === a) return;
+  cancelZoneState.show = s;
+  cancelZoneState.active = a;
+  if (!cancelZoneEl) return;
+  cancelZoneEl.classList.toggle("show", s);
+  cancelZoneEl.classList.toggle("active", a);
+  cancelZoneEl.setAttribute("aria-hidden", s ? "false" : "true");
+  if (cancelZoneTxtEl) cancelZoneTxtEl.textContent = a ? "放開取消" : "取消";
+}
+function isPointInCancelZone(stageX, stageY) {
+  if (!cancelZoneEl || !cancelZoneState.show) return false;
+  var r = cancelZoneEl.getBoundingClientRect();
+  if (!r || r.width <= 0 || r.height <= 0) return false;
+  var p1 = toStagePoint(r.left, r.top);
+  var p2 = toStagePoint(r.right, r.bottom);
+  var minX = Math.min(p1.x, p2.x), maxX = Math.max(p1.x, p2.x);
+  var minY = Math.min(p1.y, p2.y), maxY = Math.max(p1.y, p2.y);
+  var pad = 10;
+  return stageX >= minX - pad && stageX <= maxX + pad && stageY >= minY - pad && stageY <= maxY + pad;
+}
+function getSkillTooltipData(kind, key) {
+  if (!G || !G.player) return null;
+  if (kind === "util") {
+    var recDur = (typeof RECALL_DUR === "number") ? RECALL_DUR : 3;
+    var healCd = (typeof RECOVERY_CD === "number") ? RECOVERY_CD : 45;
+    var flickCd = (typeof FLICKER_CD === "number") ? FLICKER_CD : 75;
+    if (key === "recall") {
+      return {
+        icon: "🌀", name: "回城", badge: "H",
+        meta: "⏱️ 吟唱 " + recDur + " 秒　無冷卻",
+        desc: "吟唱傳送回溫泉，移動、攻擊或受傷會中斷。"
+      };
+    }
+    if (key === "heal") {
+      return {
+        icon: "💚", name: "恢復", badge: "G",
+        meta: "⏱️ 冷卻 " + healCd + " 秒",
+        desc: "5 秒內回復 15% 最大生命與 15% 最大魔力。"
+      };
+    }
+    if (key === "flicker") {
+      return {
+        icon: "✨", name: "瞬移", badge: "V",
+        meta: "⏱️ 冷卻 " + flickCd + " 秒",
+        desc: "按住拖曳瞄準方向、放開瞬移 96 距離（輕點朝移動方向）。"
+      };
+    }
+    return null;
+  }
+  var p = G.player;
+  var def = skillDef(p, key);
+  if (!def) return null;
+  var rank = skillRankOf(p, key);
+  var st = heroStats(p);
+  var effCd = skillBaseCd(def, Math.max(1, rank), key) * (1 - (st.cdr || 0));
+  var cdText = "⏱️ 冷卻 " + (Math.round(effCd * 10) / 10) + " 秒";
+  var manaText = (def.mana > 0) ? ("💧 耗魔 " + def.mana) : "💧 無耗魔";
+  var badge = key.toUpperCase() + (rank > 0 ? (" · Lv." + rank) : " · 未學習");
+  return {
+    icon: def.icon || "✨",
+    name: def.name || "",
+    badge: badge,
+    meta: cdText + "　" + manaText,
+    desc: def.desc || ""
+  };
+}
+function showSkillTip(kind, key) {
+  if (!skillTipEl) return;
+  var data = getSkillTooltipData(kind, key);
+  if (!data) return;
+  if ($("stcIcon")) $("stcIcon").textContent = data.icon;
+  if ($("stcName")) $("stcName").textContent = data.name;
+  if ($("stcBadge")) $("stcBadge").textContent = data.badge;
+  if ($("stcMeta")) $("stcMeta").textContent = data.meta;
+  if ($("stcDesc")) $("stcDesc").textContent = data.desc;
+  setCancelZoneVisual(false, false);
+  skillTipEl.classList.add("show");
+  skillTipEl.setAttribute("aria-hidden", "false");
+}
+function hideSkillTip() {
+  if (!skillTipEl) return;
+  skillTipEl.classList.remove("show");
+  skillTipEl.setAttribute("aria-hidden", "true");
+}
+function cancelSkillTipPress() {
+  if (skillTipPress && skillTipPress.timerId) {
+    clearTimeout(skillTipPress.timerId);
+    skillTipPress.timerId = 0;
+  }
+  skillTipPress = null;
+  hideSkillTip();
+}
+function beginSkillTipPress(kind, key, pointerId, btn, clientX, clientY) {
+  cancelSkillTipPress();
+  if (!G || G.mode !== "playing" || G.isSpectator || !G.player) return;
+  if (kind === "skill" && aiming && (aiming.kongCharge || aiming.samusCharge || aiming.samusBeamAim)) return;
+  var sp = toStagePoint(clientX, clientY);
+  var press = {
+    kind: kind, key: key, pointerId: pointerId, btn: btn,
+    startX: sp.x, startY: sp.y, shown: false, dragged: false, timerId: 0
+  };
+  press.timerId = setTimeout(function () {
+    if (!skillTipPress || skillTipPress !== press || press.dragged) return;
+    if (!G || G.mode !== "playing" || G.isSpectator || !G.player) return;
+    if (aiming && (aiming.kongCharge || aiming.samusCharge || aiming.samusBeamAim)) return;
+    press.timerId = 0;
+    press.shown = true;
+    showSkillTip(kind, key);
+  }, SKILL_LONG_PRESS_MS);
+  skillTipPress = press;
+}
+function moveSkillTipPress(pointerId, clientX, clientY) {
+  if (!skillTipPress || skillTipPress.pointerId !== pointerId || skillTipPress.dragged) return;
+  var sp = toStagePoint(clientX, clientY);
+  var dx = sp.x - skillTipPress.startX, dy = sp.y - skillTipPress.startY;
+  if (dx * dx + dy * dy >= SKILL_TIP_DEADZONE * SKILL_TIP_DEADZONE) {
+    skillTipPress.dragged = true;
+    if (skillTipPress.timerId) {
+      clearTimeout(skillTipPress.timerId);
+      skillTipPress.timerId = 0;
+    }
+    if (skillTipPress.shown) {
+      hideSkillTip();
+      if (isCancelableAim(aiming) && aiming.source !== "key") {
+        setCancelZoneVisual(true, false);
+      }
+    }
+  }
+}
 function isRotated() { return window.innerHeight >= window.innerWidth; }   // 與 CSS orientation:portrait（含正方形）一致，依 viewport 長寬比而非裝置方向
 /* 直向視窗時舞台旋轉 -90 度：把螢幕座標換算成舞台（橫向）座標，
    搖桿/瞄準的相對位移才會正確。旋轉 -90 度時螢幕位移 (dx,dy)
@@ -1119,6 +1325,8 @@ function startAim(key, source, pointerId, btn, cx, cy) {
                dragged: false, kongCharge: false, samusCharge: false,
                maxDrag: 0, cancel: false, aim: defaultAim("flicker", source) };
     if (btn) btn.classList.add("aiming");
+    if (isCancelableAim(aiming) && aiming.source !== "key") setCancelZoneVisual(true, false);
+    else setCancelZoneVisual(false, false);
     return true;
   }
   // 任務二十：未學技能不可瞄準/蓄力（按鈕鎖定態，點按給提示）
@@ -1195,6 +1403,8 @@ function startAim(key, source, pointerId, btn, cx, cy) {
     maxDrag: 0, cancel: false, aim: defaultAim(key, source)
   };
   if (btn) btn.classList.add("aiming");
+  if (isCancelableAim(aiming) && aiming.source !== "key") setCancelZoneVisual(true, false);
+  else setCancelZoneVisual(false, false);
   return true;
 }
 function updateAimDrag(cx, cy, isRelease) {
@@ -1205,13 +1415,14 @@ function updateAimDrag(cx, cy, isRelease) {
   var dx = sp.x - ox, dy = sp.y - oy;
   var drag = Math.sqrt(dx * dx + dy * dy);
   aiming.maxDrag = Math.max(aiming.maxDrag, drag);
-  if (!aiming.dragged && drag >= (isRelease ? 26 : 20)) aiming.dragged = true;
+  var canCancel = isCancelableAim(aiming);
+  var inCancelZone = canCancel && aiming.source !== "key" && isPointInCancelZone(sp.x, sp.y);
+  if (!aiming.dragged && (drag >= (isRelease ? 26 : 20) || inCancelZone)) aiming.dragged = true;
   if (!aiming.dragged) {
     aiming.cancel = false;
     if (!aiming.samusBeamAim) aiming.aim = defaultAim(aiming.key, aiming.source);
   } else {
-    aiming.cancel = !aiming.kongCharge && !aiming.samusCharge && !aiming.samusBeamAim &&
-      aiming.maxDrag > 42 && drag < 18;   // 蓄力/蓄能/雷射轉向不可拖回取消
+    aiming.cancel = canCancel && (inCancelZone || (aiming.maxDrag > 42 && drag < 18));   // 蓄力/蓄能/雷射轉向不可拖回取消
     if (drag >= 14) aiming.aim = aimFromDrag(dx, dy);
     else if (!aiming.cancel && !aiming.samusBeamAim) aiming.aim = defaultAim(aiming.key, aiming.source);
   }
@@ -1224,6 +1435,9 @@ function updateAimDrag(cx, cy, isRelease) {
     if (isOnlineLockstep()) NET.queueEvent(["ca", "r", aiming.aim.angle]);
     else if (G.player.samusBeam) G.player.samusBeam.targetAngle = aiming.aim.angle;
   }
+  if (canCancel && aiming.source !== "key" && !(skillTipPress && skillTipPress.shown && !skillTipPress.dragged)) {
+    setCancelZoneVisual(true, inCancelZone || !!aiming.cancel);
+  }
   if (aiming.btn && aiming.domCancel !== aiming.cancel) {
     aiming.domCancel = aiming.cancel;
     aiming.btn.classList.toggle("aiming", !aiming.cancel);
@@ -1231,6 +1445,7 @@ function updateAimDrag(cx, cy, isRelease) {
   }
 }
 function endAim(castIt) {
+  setCancelZoneVisual(false, false);
   if (!aiming) return false;
   var a = aiming;
   aiming = null;
@@ -1342,6 +1557,7 @@ function isBlockedForFloatingJoy(target) {
         id === "trainQuickBtn" || id === "utilBar" ||
         id === "aiWatchBar" || id === "btnAiWatch" || id === "btnSimSpeed" ||
         id === "specHud" || id === "specZoomBar" || id === "specLockBar" ||
+        id === "skillCancelZone" || id === "skillTipCard" ||
         cls.indexOf("panel") !== -1 || cls.indexOf("overlay") !== -1 ||
         cls.indexOf("recBtn") !== -1 || cls.indexOf("skillBtn") !== -1 ||
         cls.indexOf("train-quick-btn") !== -1 || cls.indexOf("skill-up-hex") !== -1 ||
@@ -1685,10 +1901,13 @@ document.querySelectorAll(".skillBtn").forEach(function (btn) {
         input.atkTapPending = false;
       }
     } else {
-      startAim(btn.getAttribute("data-skill"), e.pointerType, e.pointerId, btn, e.clientX, e.clientY);
+      var skKey = btn.getAttribute("data-skill");
+      startAim(skKey, e.pointerType, e.pointerId, btn, e.clientX, e.clientY);
+      beginSkillTipPress("skill", skKey, e.pointerId, btn, e.clientX, e.clientY);
     }
   });
   btn.addEventListener("pointermove", function (e) {
+    if (!isAtkBtnId(btn.id)) moveSkillTipPress(e.pointerId, e.clientX, e.clientY);
     if (aiming && aiming.pointerId === e.pointerId) {
       e.preventDefault();
       updateAimDrag(e.clientX, e.clientY);
@@ -1700,9 +1919,16 @@ document.querySelectorAll(".skillBtn").forEach(function (btn) {
       if (e.pointerId === atkPointerId) {
         atkPointerId = null; input.atkHeld = attackPressed = false; input.atkMode = 0;
       }
-    } else if (aiming && aiming.pointerId === e.pointerId) {
-      updateAimDrag(e.clientX, e.clientY, true);
-      endAim(true);
+    } else {
+      var tipShown = !!(skillTipPress && skillTipPress.pointerId === e.pointerId && skillTipPress.shown && !skillTipPress.dragged);
+      if (skillTipPress && skillTipPress.pointerId === e.pointerId) cancelSkillTipPress();
+      if (aiming && aiming.pointerId === e.pointerId) {
+        if (tipShown) endAim(false);
+        else {
+          updateAimDrag(e.clientX, e.clientY, true);
+          endAim(true);
+        }
+      }
     }
   });
   btn.addEventListener("pointercancel", function (e) {
@@ -1710,7 +1936,10 @@ document.querySelectorAll(".skillBtn").forEach(function (btn) {
       if (e.pointerId === atkPointerId) {
         atkPointerId = null; input.atkHeld = attackPressed = false; input.atkMode = 0;
       }
-    } else if (aiming && aiming.pointerId === e.pointerId) endAim(false);
+    } else {
+      if (skillTipPress && skillTipPress.pointerId === e.pointerId) cancelSkillTipPress();
+      if (aiming && aiming.pointerId === e.pointerId) endAim(false);
+    }
   });
 });
 
@@ -1919,6 +2148,7 @@ window.addEventListener("keyup", function (e) {
 window.addEventListener("blur", function () {
   input.keys = {}; input.atkHeld = attackPressed = false; input.atkTapPending = false; input.atkMode = 0;
   if (!isOnlineLockstep() && G && G.player && typeof clearAtkChase === "function") clearAtkChase(G.player);
+  cancelSkillTipPress();
   endAim(false); resetFloatingJoy(); resetMinimapPreview();
   if (typeof stopDeathCamDrag === "function") stopDeathCamDrag();
   if (typeof stopSpecCamDrag === "function") stopSpecCamDrag();
@@ -2496,6 +2726,7 @@ function startGame(diffKey, heroId, aiHeroId, modeKey) {
   lastTs = performance.now();
   hideOverlays(true);
   closeMatchInfo();   // 任務十七：新局自動關閉戰況彈窗
+  cancelSkillTipPress();
   endAim(false);
   input.atkHeld = attackPressed = false;
   resetFloatingJoy();
@@ -2624,6 +2855,7 @@ function toMenu(skipNetLeave) {
   G.training = false; G.train = null; G.online = false; G.onlineRole = "offline";
   closeMatchInfo();   // 任務十七：回選單自動關閉戰況彈窗
   resetKillBanner();
+  cancelSkillTipPress();
   endAim(false);
   input.atkHeld = attackPressed = false;
   resetFloatingJoy();
@@ -2643,6 +2875,7 @@ function toMenu(skipNetLeave) {
 }
 function openPause(kind) {
   if (G.mode !== "playing") return;
+  cancelSkillTipPress();
   endAim(false);
   input.atkHeld = attackPressed = false;
   resetFloatingJoy();   // 任務十六：點 ⚙️ 先釋放跟手搖桿再暫停開設定面板
@@ -2723,9 +2956,12 @@ function endGame(winner) {
       $("endMatchup").textContent = fmtSide("blue") + "  VS  " + fmtSide("red");
     }
     $("endTime").textContent = fmtTime(G.time);
-    $("endKills").textContent = isSpecEnd ? (G.kills.blue + ":" + G.kills.red) : G.player.kills;
-    $("endDeaths").textContent = isSpecEnd ? "觀戰" : G.player.deaths;
-    $("endLevel").textContent = isSpecEnd ? "裁判" : G.player.level;
+    if ($("endKda")) $("endKda").textContent = isSpecEnd ? (G.kills.blue + " : " + G.kills.red) : ((G.player.kills || 0) + " / " + (G.player.deaths || 0) + " / " + (G.player.assists || 0));
+    if ($("endKdaLab")) $("endKdaLab").textContent = isSpecEnd ? "藍 : 紅 擊殺" : "K / D / A";
+    if ($("endGold")) $("endGold").textContent = isSpecEnd ? "觀戰" : ("🪙 " + formatGoldNum(heroTotalGold(G.player)));
+    if ($("endGoldLab")) $("endGoldLab").textContent = isSpecEnd ? "身分" : "總經濟";
+    if ($("endLevel")) $("endLevel").textContent = isSpecEnd ? "裁判" : G.player.level;
+    if ($("endLevelLab")) $("endLevelLab").textContent = isSpecEnd ? "席位" : "最終等級";
     $("btnAgain").style.display = G.online ? "none" : "";
     $("endOverlay").classList.add("show");
   }, 1200);
@@ -3181,6 +3417,7 @@ function toggleShop() {
 function openShop() {
   if (G.mode !== "playing") return;
   if (!G.online) {
+    cancelSkillTipPress();
     endAim(false);
     input.atkHeld = attackPressed = false;
     resetFloatingJoy();

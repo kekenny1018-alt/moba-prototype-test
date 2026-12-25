@@ -258,7 +258,7 @@ function newGameState(diffKey, heroId) {
     time: 0,
     waveTimer: 2.2, waveCount: 0,
     heroes: [], minions: [], structures: [], monsters: [], monster: null,
-    epic: { pitIndex: 0, nextSpawnAt: 120, kills: 0, initialized: false }, epicMonster: null,
+    epic: { pitIndex: 0, nextSpawnAt: 120, kills: 0, teamKills: { blue: 0, red: 0 }, initialized: false }, epicMonster: null,
     projectiles: [], pickups: [],   // 任務二十六：碧姬大桃子拾取物；任務五十三：6 組野怪陣列；v1.1-e：輪替史詩野怪
     particles: [], texts: [], aoes: [], fountainBeams: [], fountainTimer: 0.25,
     kills: { blue: 0, red: 0 },
@@ -361,7 +361,8 @@ function makeHero(team, archetype, x, y, isPlayer) {
     playerName: "",
     alive: true, respawn: 0, flash: 0, flashCrit: false,
     dashAfterimageT: 0, dashAfterimageCount: 0,
-    kills: 0, deaths: 0, goldEarned: 0, dmgDealt: 0, streak: 0,
+    kills: 0, deaths: 0, assists: 0, assistDamageBy: {}, assistBuffedBy: {},
+    goldEarned: 0, dmgDealt: 0, streak: 0,
     ai: { think: 0, state: "push", subMode: "wave", stateLockUntil: 0,
           tx: x, ty: y, moveGoalX: x, moveGoalY: y, isMovingToGoal: false, jungleTarget: null,
           strafeDir: 1, strafeT: 0, buyIdx: 0,

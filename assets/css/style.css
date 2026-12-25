@@ -97,37 +97,81 @@
   /* 任務二十六：睡眠紫藍框、中毒紫底綠框 */
   .status-cell.st-sleep { border-color: #818cf8; background: rgba(49, 46, 129, .82); }
   .status-cell.st-poison { border-color: #a3e635; background: rgba(76, 29, 149, .82); }
-  /* 任務十七：比分資訊改全螢幕遮罩彈窗 #matchInfoOverlay（同 shop/pause 的
-     .overlay+.panel，開啟暫停）；以下 .mi-* 為彈窗內雙方戰況/出裝列樣式。 */
+  /* v1.2 任務 3：傳說對決風格對戰資料面板（藍紅左右並排，純裝備圖示） */
+  #matchInfoOverlay .panel.modalPanel {
+    width: min(95vw, 860px);
+    max-width: 860px;
+  }
   .mi-net-diag {
     margin-bottom: 8px; padding: 5px 9px; border-radius: 8px;
     background: rgba(15, 32, 58, .82); border: 1px solid rgba(56, 189, 248, .35);
     color: #bae6fd; font-size: 11.5px; font-weight: 800; line-height: 1.25;
     font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  #matchInfoBody.mi-multi .mi-row + .mi-row { margin-top: 8px; padding-top: 8px; }
-  #matchInfoBody.mi-multi .mi-slot { min-height: 44px; padding: 3px 2px; }
-  .mi-row + .mi-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.14); }
-  .mi-head { display: flex; align-items: baseline; gap: 8px; font-size: 16px; }
-  .mi-name { font-weight: 900; color: #f8fafc; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .mi-row.blue .mi-name { color: #7dd3fc; }
-  .mi-row.red .mi-name { color: #fda4af; }
-  .mi-lv { color: #ffd166; font-weight: 900; }
-  .mi-kd { margin-left: auto; color: #cbd5e1; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .mi-meta { font-size: 13.5px; font-weight: 700; color: #b9dcf7; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .mi-items { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 7px; }
-  .mi-slot {
-    min-height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
-    border-radius: 9px; padding: 4px 2px; text-align: center;
+  .mi-summary {
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
+    margin-bottom: 10px; padding: 8px 14px; border-radius: 12px;
+    background: linear-gradient(90deg, rgba(14, 45, 82, .72), rgba(15, 23, 42, .90) 45%, rgba(15, 23, 42, .90) 55%, rgba(76, 18, 34, .72));
+    border: 1px solid rgba(148, 163, 184, .32);
   }
-  .mi-slot.filled { background: rgba(56, 189, 248, 0.16); border-color: rgba(125, 211, 252, 0.5); }
-  .mi-row.red .mi-slot.filled { background: rgba(248, 113, 113, 0.14); border-color: rgba(252, 165, 165, 0.5); }
-  .mi-slot.empty { opacity: 0.38; }
-  .mi-ic { font-size: 20px; line-height: 1.1; }
-  .mi-full { font-size: 12px; font-weight: 900; color: #f1f8ff; line-height: 1.15; }
-  .mi-tag { font-size: 10.5px; font-weight: 800; color: #bfe6ff; line-height: 1.1; white-space: nowrap; }
-  .mi-slot.empty .mi-full, .mi-slot.empty .mi-tag { color: #94a3b8; }
+  .mi-sum-side { display: flex; align-items: center; gap: 14px; font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .mi-sum-blue { justify-content: flex-start; color: #bae6fd; }
+  .mi-sum-red { justify-content: flex-end; color: #fecdd3; }
+  .mi-sum-stat { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .mi-sum-dragon b { color: #fde68a; }
+  .mi-sum-gold b { color: #ffd97a; }
+  .mi-sum-score { display: inline-flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mi-sc-blue { font-size: 26px; font-weight: 900; color: #7dd3fc; line-height: 1; }
+  .mi-sc-red { font-size: 26px; font-weight: 900; color: #fda4af; line-height: 1; }
+  .mi-sc-vs { font-size: 13px; font-weight: 900; color: #e2e8f0; letter-spacing: .08em; }
+  .mi-board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .mi-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .mi-card {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 11px;
+    border: 1.5px solid rgba(148, 163, 184, .32); min-width: 0;
+  }
+  .mi-card.blue { background: rgba(14, 45, 82, .72); border-color: rgba(56, 189, 248, .44); }
+  .mi-card.red { background: rgba(76, 18, 34, .72); border-color: rgba(251, 113, 133, .44); }
+  .mi-card.is-me { box-shadow: inset 0 0 0 1.5px rgba(253, 224, 71, .68); }
+  .mi-av-wrap {
+    position: relative; width: 48px; height: 48px; flex: none; border-radius: 10px; overflow: hidden;
+    background: #0b1324; border: 1.5px solid rgba(148, 163, 184, .45);
+  }
+  .mi-card.blue .mi-av-wrap { border-color: rgba(56, 189, 248, .65); }
+  .mi-card.red .mi-av-wrap { border-color: rgba(251, 113, 133, .65); }
+  .mi-av-canvas { width: 100%; height: 100%; display: block; }
+  .mi-av-wrap.is-dead .mi-av-canvas { filter: brightness(0.38) grayscale(0.55); }
+  .mi-lv-badge {
+    position: absolute; left: 1px; bottom: 1px; min-width: 17px; padding: 0 3px;
+    border-radius: 5px; background: rgba(4, 10, 20, .90); border: 1px solid rgba(253, 224, 71, .65);
+    color: #fde68a; font-size: 10px; font-weight: 900; line-height: 1.35; text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .mi-dead-sec {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #ff4d6d; font-size: 19px; font-weight: 900;
+    text-shadow: 0 1px 4px rgba(0,0,0,.95), 0 0 8px rgba(0,0,0,.85);
+    font-variant-numeric: tabular-nums;
+  }
+  .mi-card-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .mi-top-line { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; }
+  .mi-name {
+    flex: 1 1 auto; min-width: 0; font-weight: 900; color: #f8fafc;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mi-card.blue .mi-name { color: #e0f2fe; }
+  .mi-card.red .mi-name { color: #ffe4e6; }
+  .mi-kda { flex: none; font-weight: 800; color: #f1f5f9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mi-gold { flex: none; font-weight: 800; color: #ffd97a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mi-items-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .mi-item {
+    height: 28px; display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; border: 1px solid rgba(255,255,255,.12); min-width: 0; overflow: hidden;
+  }
+  .mi-item.filled { background: rgba(56, 189, 248, .18); border-color: rgba(125, 211, 252, .48); }
+  .mi-card.red .mi-item.filled { background: rgba(248, 113, 113, .16); border-color: rgba(252, 165, 165, .48); }
+  .mi-item.empty { background: rgba(5, 11, 22, .62); border-color: rgba(148, 163, 184, .18); }
+  .mi-item-ic { font-size: 16px; line-height: 1; }
 
   #topBtns {
     top: calc(8px + var(--safe-top)); left: calc(8px + var(--safe-left));
@@ -637,6 +681,51 @@
   #btnR { width: 88px; height: 88px; right: 52px; bottom: 140px; background: radial-gradient(circle at 35% 30%, #ffd97a, #e8a317 62%, #b37408); border-color: #fff3c4; }
   #btnR .icon { font-size: 36px; }
 
+  /* v1.2 任務 4：大招上方拖曳取消施法區（平常隱藏，按住／拖曳時浮現） */
+  .skill-cancel-zone {
+    position: absolute; right: 44px; bottom: 244px;
+    min-width: 104px; height: 40px; padding: 0 12px; border-radius: 999px;
+    z-index: 30; pointer-events: none; display: none;
+    align-items: center; justify-content: center; gap: 5px;
+    background: rgba(15, 23, 42, 0.86);
+    border: 2px solid rgba(248, 113, 113, 0.72);
+    color: #fecaca; font-size: 13px; font-weight: 900; white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0,0,0,.55);
+    transition: transform .1s ease, background .1s ease, border-color .1s ease, box-shadow .1s ease;
+  }
+  .skill-cancel-zone.show { display: flex; }
+  .skill-cancel-zone.active {
+    background: rgba(220, 38, 38, 0.94);
+    border-color: #fef08a; color: #ffffff;
+    transform: scale(1.08);
+    box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.45), 0 6px 18px rgba(220, 38, 38, 0.55);
+  }
+  .skill-cancel-zone .scz-ico { font-size: 14px; line-height: 1; }
+  .skill-cancel-zone .scz-txt { line-height: 1; }
+
+  /* v1.2 任務 4：長按技能說明卡片（不擋中央戰場，pointer-events: none） */
+  .skill-tip-card {
+    position: absolute; right: calc(16px + var(--safe-right)); bottom: calc(296px + var(--safe-bottom));
+    width: 276px; max-width: calc(var(--stage-w, 100vw) - 32px);
+    z-index: 32; pointer-events: none; display: none;
+    padding: 10px 12px; border-radius: 12px;
+    background: rgba(11, 18, 32, 0.92);
+    border: 1.5px solid rgba(125, 211, 252, 0.55);
+    box-shadow: 0 8px 24px rgba(0,0,0,.62);
+    color: #e2e8f0; text-align: left;
+  }
+  .skill-tip-card.show { display: block; }
+  .stc-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .stc-icon { font-size: 18px; line-height: 1; }
+  .stc-name { font-size: 14px; font-weight: 900; color: #f8fafc; }
+  .stc-badge {
+    margin-left: auto; font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 999px;
+    background: rgba(56, 189, 248, 0.22); color: #bae6fd;
+    border: 1px solid rgba(125, 211, 252, 0.4); white-space: nowrap;
+  }
+  .stc-meta { font-size: 11.5px; font-weight: 700; color: #93c5fd; margin-bottom: 5px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .stc-desc { font-size: 12px; line-height: 1.45; color: #cbd5e1; }
+
   #deskHint {
     /* 任務二十五：三鍵＋狀態列佔至 bottom 102，提示上移至 110 避免重疊 */
     bottom: calc(110px + var(--safe-bottom));
@@ -1054,45 +1143,33 @@
   :where(html.layout-phone) .modal-close-btn { width: 40px; height: 40px; font-size: 18px; }
   :where(html.layout-phone) .panel-head { padding: 8px 12px 4px; }
   :where(html.layout-phone) .panel-body { padding: 2px 14px 12px; }
-  :where(html.layout-phone) .mi-head { font-size: 14px; }
-  :where(html.layout-phone) .mi-meta { font-size: 12px; }
-  :where(html.layout-phone) .mi-items { gap: 4px; margin-top: 5px; }
-  :where(html.layout-phone) .mi-slot { min-height: 46px; padding: 3px 1px; }
-  :where(html.layout-phone) .mi-ic { font-size: 16px; }
-  :where(html.layout-phone) .mi-full { font-size: 10.5px; }
-  :where(html.layout-phone) .mi-tag { font-size: 9.5px; }
-  :where(html.layout-phone) .mi-row + .mi-row { margin-top: 8px; padding-top: 8px; }
-  /* v1.1-n：手機 2v2 戰況卡壓縮列高／間距／字級，確保直向與橫向一屏完整顯示 4 人不裁切 */
+  /* v1.2 任務 3：手機／窄螢幕左右兩軍並排緊湊版 */
   :where(html.layout-phone) #matchInfoOverlay .panel.modalPanel {
     width: min(96%, 760px); max-height: calc(100% - 8px);
   }
   :where(html.layout-phone) #matchInfoOverlay .panel-head { padding: 5px 10px 3px; }
   :where(html.layout-phone) #matchInfoOverlay .panel-head h2 { font-size: 15px; line-height: 1.2; }
   :where(html.layout-phone) #matchInfoOverlay .modal-close-btn { width: 32px; height: 32px; font-size: 15px; border-radius: 9px; }
-  :where(html.layout-phone) #matchInfoOverlay .panel-body { padding: 2px 10px 6px; }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-net-diag {
-    padding: 3px 7px; margin-bottom: 4px; font-size: 9.5px; line-height: 1.2;
-  }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-row + .mi-row { margin-top: 4px; padding-top: 4px; }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-head { font-size: 11.5px; gap: 5px; line-height: 1.15; }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-lv,
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-kd { font-size: 10.5px; flex: none; }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-meta {
-    font-size: 9.5px; margin-top: 1px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis;
-  }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-items { gap: 3px; margin-top: 2px; }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-slot {
-    min-height: 23px; padding: 2px 3px; flex-direction: row; gap: 2px;
-    border-radius: 6px; min-width: 0; overflow: hidden;
-  }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-ic { font-size: 12px; line-height: 1; flex: none; }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-full {
-    font-size: 9px; line-height: 1.05; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
-  }
-  :where(html.layout-phone) #matchInfoBody.mi-multi .mi-tag { display: none; }
-  @media (max-width: 520px) {
-    .mi-items { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .mi-slot { min-width: 0; overflow: hidden; }
+  :where(html.layout-phone) #matchInfoOverlay .panel-body { padding: 2px 8px 6px; }
+  :where(html.layout-phone) .mi-net-diag { margin-bottom: 4px; padding: 2px 6px; font-size: 9.5px; line-height: 1.2; }
+  :where(html.layout-phone) .mi-summary { margin-bottom: 5px; padding: 4px 8px; gap: 6px; border-radius: 9px; }
+  :where(html.layout-phone) .mi-sum-side { gap: 8px; font-size: 11px; }
+  :where(html.layout-phone) .mi-sc-blue,
+  :where(html.layout-phone) .mi-sc-red { font-size: 19px; }
+  :where(html.layout-phone) .mi-sc-vs { font-size: 10px; }
+  :where(html.layout-phone) .mi-board { gap: 6px; }
+  :where(html.layout-phone) .mi-col { gap: 5px; }
+  :where(html.layout-phone) .mi-card { gap: 6px; padding: 5px 6px; border-radius: 9px; }
+  :where(html.layout-phone) .mi-av-wrap { width: 36px; height: 36px; border-radius: 8px; }
+  :where(html.layout-phone) .mi-lv-badge { min-width: 14px; font-size: 9px; padding: 0 2px; }
+  :where(html.layout-phone) .mi-dead-sec { font-size: 14px; }
+  :where(html.layout-phone) .mi-card-body { gap: 3px; }
+  :where(html.layout-phone) .mi-top-line { gap: 4px; font-size: 10.5px; }
+  :where(html.layout-phone) .mi-items-grid { gap: 2px; }
+  :where(html.layout-phone) .mi-item { height: 21px; border-radius: 4px; }
+  :where(html.layout-phone) .mi-item-ic { font-size: 13px; }
+  @media (max-width: 480px) {
+    .mi-board { grid-template-columns: 1fr; }
   }
     /* 任務十六：設定面板 6–7 項在手機舞台高度內盡量一屏顯示（仍可捲動） */
   :where(html.layout-phone) #pauseOverlay h2 { font-size: 19px; margin-bottom: 2px; }
@@ -1185,6 +1262,19 @@
   :where(html.layout-phone) #btnE { width: 54px; height: 54px; right: 75px; bottom: 114px; }
   :where(html.layout-phone) #btnR { width: 60px; height: 60px; right: 10px; bottom: 125px; }
   :where(html.layout-phone) #btnR .icon { font-size: 23px; }
+  :where(html.layout-phone) .skill-cancel-zone {
+    right: 4px; bottom: 200px; min-width: 78px; height: 32px;
+    padding: 0 9px; font-size: 11.5px; gap: 4px;
+  }
+  :where(html.layout-phone) .skill-cancel-zone .scz-ico { font-size: 12px; }
+  :where(html.layout-phone) .skill-tip-card {
+    right: calc(10px + var(--safe-right));
+    bottom: calc(210px * var(--phone-hud-scale) + var(--safe-bottom));
+    width: 236px; padding: 8px 10px; border-radius: 10px;
+  }
+  :where(html.layout-phone) .stc-name { font-size: 12.5px; }
+  :where(html.layout-phone) .stc-meta { font-size: 10.5px; }
+  :where(html.layout-phone) .stc-desc { font-size: 11px; }
   :where(html.layout-phone) .overlay { padding: calc(8px + var(--safe-top)) calc(8px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(8px + var(--safe-left)); }
   :where(html.layout-phone) .panel { padding: 10px 14px; max-height: 100%; }
   :where(html.layout-phone) .panel h1 { font-size: 23px; }

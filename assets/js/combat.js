@@ -8,6 +8,33 @@ function rangedStackOnHit(source) {
   source.rangedStacks = Math.min(5, (source.rangedStacks || 0) + 1);
   source.rangedStackUntil = G.time + 3.5;
 }
+var ASSIST_WINDOW = 10.0;
+function recordAssistHarm(target, source) {
+  if (!G || !target || !source || target.kind !== "hero" || source.kind !== "hero") return;
+  if (target === source || target.team === source.team || !source.heroId) return;
+  if (!target.assistDamageBy) target.assistDamageBy = {};
+  target.assistDamageBy[source.heroId] = G.time + ASSIST_WINDOW;
+}
+function recordAssistBuff(ally, source) {
+  if (!G || !ally || !source || ally.kind !== "hero" || source.kind !== "hero") return;
+  if (ally === source || ally.team !== source.team || !source.heroId) return;
+  if (!ally.assistBuffedBy) ally.assistBuffedBy = {};
+  ally.assistBuffedBy[source.heroId] = G.time + ASSIST_WINDOW;
+}
+function pruneAssistMarks(h) {
+  if (!h || !G) return;
+  var nowT = G.time, k;
+  if (h.assistDamageBy) {
+    for (k in h.assistDamageBy) {
+      if (h.assistDamageBy[k] < nowT) delete h.assistDamageBy[k];
+    }
+  }
+  if (h.assistBuffedBy) {
+    for (k in h.assistBuffedBy) {
+      if (h.assistBuffedBy[k] < nowT) delete h.assistBuffedBy[k];
+    }
+  }
+}
 function camShakeNear(x, y, maxDist, amt) {
   if (typeof reducedMotion !== "undefined" && reducedMotion) return;
   if (!G) return;
@@ -70,7 +97,7 @@ function armOmniWeapon(h) {
   if (h && h.alive && G && hasItem(h, "omni_weapon") && G.time >= (h.omniCdUntil || 0))
     h.omniArmed = true;
 }
-function applySlow(u, factor, dur) {
+function applySlow(u, factor, dur, source) {
   if (!u || u.kind === "tower" || u.kind === "nexus" || itemInvincible(u)) return;
   if (u.samusBeam) return;   // 任務六十六：薩姆斯 R 雷射期間霸體免疫緩速
   if (hasSuperArmor(u)) factor *= 0.5;
@@ -78,6 +105,7 @@ function applySlow(u, factor, dur) {
   if (G.time >= (u.slowUntil || 0) || factor >= (u.slowFactor || 0)) {
     u.slowFactor = factor; u.slowUntil = G.time + dur;
   }
+  if (source) recordAssistHarm(u, source);
 }
 /* 任務二十九重疊安全指向：dx=dy=0 時沿 fallback（通常 facing），
    fallback 非有限值則 (1,0)，杜絕普攻/投射/擊退/指向技 NaN。 */
@@ -92,7 +120,7 @@ function notifySuperArmorImmune(u) {
   u._saImmuneTextUntil = G.time + 0.45;
   addText(u.x, u.y - 16, "霸體免疫", "#fde047", false);
 }
-function applyStun(u, dur, label) {
+function applyStun(u, dur, label, source) {
   if (!u || u.kind === "tower" || u.kind === "nexus" || itemInvincible(u)) return;
   if (hasSuperArmor(u)) { notifySuperArmorImmune(u); return; }
   dur *= 1 - tenacityOf(u);   // 任務三十六韌性縮短暈眩
@@ -102,6 +130,7 @@ function applyStun(u, dur, label) {
     u.stunDur = Math.max(0.05, dur);
     u.stunLabel = label || "暈眩";
   }
+  if (source) recordAssistHarm(u, source);
   if (u.kind === "hero") { interruptRecall(u); interruptPeachChannel(u); interruptSamusBeam(u); interruptSamusCharge(u); interruptBrickR(u); }   // 回城/碧姬吟唱/薩姆斯雷射與蓄能/布里克R皆被暈眩中斷
 }
 function isStunned(u) { return u && G.time < (u.stunUntil || 0); }
@@ -109,7 +138,7 @@ function isStunned(u) { return u && G.time < (u.stunUntil || 0); }
    （各入口檢查 isSleeping），受下一次 dealt>0 傷害驚醒（damage 內判定）。
    睡眠本身視同硬控：中斷回城與碧姬 R 吟唱。 */
 function isSleeping(u) { return !!(u && G && G.time < (u.sleepUntil || 0)); }
-function applySleep(u, dur) {
+function applySleep(u, dur, source) {
   if (!u || u.kind === "tower" || u.kind === "nexus" || !u.alive || itemInvincible(u)) return false;
   if (hasSuperArmor(u)) { notifySuperArmorImmune(u); return false; }
   dur *= 1 - tenacityOf(u);   // 任務三十六韌性縮短睡眠
@@ -118,6 +147,7 @@ function applySleep(u, dur) {
     u.sleepUntil = newUntil;
     u.sleepDur = Math.max(0.05, dur);
   }
+  if (source) recordAssistHarm(u, source);
   if (u.kind === "hero") { interruptRecall(u); interruptPeachChannel(u); interruptSamusBeam(u); interruptSamusCharge(u); interruptBrickR(u); }   // 任務二十九/六十七：睡眠中斷薩姆斯蓄能/布里克R
   addParticles(u.x, u.y - 18, 10, "#a5b4fc", 90, 0.55, 4);
   return true;
@@ -371,6 +401,7 @@ function peachPassiveShield(u, amt, source) {
   var val = amt;
   var cur = (u.shield > 0 && G.time < (u.shieldUntil || 0)) ? u.shield : 0;
   if (val >= cur) { u.shield = val; u.shieldUntil = G.time + 2.5; }
+  if (source && amt > 0) recordAssistBuff(u, source);
   addParticles(u.x, u.y - 14, 10, "#fbcfe8", 130, 0.45, 4);
   addParticles(u.x, u.y - 14, 6, "#fde047", 100, 0.4, 3.5);
 }
@@ -426,6 +457,7 @@ function updateRedBurn(u) {
 function healHero(h, amt, source, opts) {
   if (!h.alive || amt <= 0) return 0;
   if (G.time < (h.fountainHealCutUntil || 0)) return 0;   // 任務二十：泉水禁療期間治療無效
+  if (source && source.kind === "hero") recordAssistBuff(h, source);
   var mul = 1;
   if (G.time < h.healCutUntil) mul *= 0.6;   // 重傷：回復 -40%
   var healed = Math.min(h.maxHp - h.hp, amt * mul);
@@ -440,6 +472,7 @@ function healHero(h, amt, source, opts) {
 function addShield(h, amt, dur, source) {
   h.shield = Math.max(h.shield, amt);
   h.shieldUntil = G.time + dur;
+  if (amt > 0 && source && source.kind === "hero") recordAssistBuff(h, source);
 }
 /* ---------- 特效 / 浮字 / 音效 ---------- */
 var HERO_ACCENT_COLORS = {
@@ -716,10 +749,11 @@ function damage(target, amount, source, opts) {
     }
   }
   target.hp -= dealt;
-  // 任務三十六脫戰計時：敵方傷害進出皆刷新 lastCombatAt（仙靈/長生判定）
+  // 任務三十六脫戰計時：敵方傷害進出皆刷新 lastCombatAt（仙靈/長生判定）；同步紀錄助攻參與
   if (amount > 0 && source && source.team && target.team && source.team !== target.team) {
     if (source.kind === "hero") source.lastCombatAt = G.time;
     if (target.kind === "hero") target.lastCombatAt = G.time;
+    recordAssistHarm(target, source);
   }
   target.flash = 0.085;
   target.flashCrit = !!opts.crit;
@@ -890,7 +924,7 @@ function damage(target, amount, source, opts) {
     if (opts.skill) {
       // 寒心：技能命中英雄 20% 減速 1.5s、小兵/野怪減半（任務三十七）（刷新不疊、取較強緩速）
       if (hasItem(source, "frostheart") && target.kind !== "tower" && target.kind !== "nexus")
-        applySlow(target, target.kind === "hero" ? 0.20 : 0.10, 1.5);
+        applySlow(target, target.kind === "hero" ? 0.20 : 0.10, 1.5, source);
       // 惡魔的微笑（任務四十三）：技能命中英雄 3s 灼燒（每秒 10+0.045AP、刷新不疊）
       if (hasItem(source, "demon_smile") && target.kind === "hero" && target.alive) {
         var wasBurning = G.time < (target.demonBurnUntil || 0);
@@ -928,7 +962,7 @@ function damage(target, amount, source, opts) {
       // 任務五十三紅 Buff：普攻命中附帶 20% 緩速（1.5 秒）＋ 2 秒真實傷害灼燒
       if (G.time < (source.redBuffUntil || 0) && target.alive &&
           target.kind !== "tower" && target.kind !== "nexus" && !opts.onHit && !opts.isDot) {
-        applySlow(target, 0.20, 1.5);
+        applySlow(target, 0.20, 1.5, source);
         target.redBurnUntil = G.time + 2.0;
         target.redBurnDps = 12 + (source.level || 1) * 2.2;
         target.redBurnSource = source;
@@ -960,8 +994,10 @@ function damage(target, amount, source, opts) {
   // 護衛軍戰盾：受普攻物理傷使攻擊者攻速 -25%/2s（英雄/小兵/野怪皆套用）
   if (target.kind === "hero" && hasItem(target, "guard_shield") && opts.basic &&
       type === "phys" && amount > 0 && source && source.alive &&
-      source.team !== target.team && !opts.onHit)
+      source.team !== target.team && !opts.onHit) {
     source.atkSpdDownUntil = G.time + 2.0;
+    recordAssistHarm(source, target);
+  }
   // 反甲：受物理傷 4% 真傷反彈（任務三十七），僅攻擊者為英雄（reflect 旗標防遞迴）
   if (target.kind === "hero" && hasItem(target, "thornmail") && type === "phys" &&
       dealtBeforeShield > 0 && source && source.kind === "hero" && source.alive &&
@@ -1002,7 +1038,7 @@ function damage(target, amount, source, opts) {
         if (isKongFlying(u)) return;
         if (dist(target, u) <= 155 + u.r * 0.5) {
           damage(u, blDmg, target, { skill: true, dmgType: "magic", mageBacklash: true, castId: target.mageECastId });
-          if (u.alive) applySlow(u, 0.20, 1.2);
+          if (u.alive) applySlow(u, 0.20, 1.2, target);
           addParticles(u.x, u.y - 10, 10, "#e879f9", 180, 0.4, 4);
         }
       });
@@ -1013,6 +1049,27 @@ function damage(target, amount, source, opts) {
   }
   if (target.hp <= 0 && target.alive) killUnit(target, source, opts);
   return dealt;
+}
+// v1.2 任務 4：小兵／野怪 84 分經濟分潤（單吃 100%，多人同吃尾刀 80%、範圍內其餘隊友平分 40% 金錢池）
+function grantSharedKillGold(killer, target, goldValue) {
+  if (!killer || killer.kind !== "hero") return [];
+  var range = (typeof SHARE_GOLD_RANGE === "number") ? SHARE_GOLD_RANGE : 560;
+  var nearAllies = (G && G.heroes) ? G.heroes.filter(function (h) {
+    return h && h !== killer && h.alive && h.team === killer.team && dist(h, target) < range;
+  }) : [];
+  if (nearAllies.length === 0) {
+    gainGold(killer, goldValue, target);
+    return nearAllies;
+  }
+  var kRatio = (typeof SHARE_KILLER_RATIO === "number") ? SHARE_KILLER_RATIO : 0.8;
+  var aRatio = (typeof SHARE_ALLY_RATIO === "number") ? SHARE_ALLY_RATIO : 0.4;
+  var killerGold = Math.round(goldValue * kRatio);
+  var allyGold = Math.round((goldValue * aRatio) / nearAllies.length);
+  if (killerGold > 0) gainGold(killer, killerGold, target);
+  if (allyGold > 0) {
+    nearAllies.forEach(function (ah) { gainGold(ah, allyGold, target); });
+  }
+  return nearAllies;
 }
 function killUnit(target, source, opts) {
   if (!target.alive) return;
@@ -1041,8 +1098,15 @@ function killUnit(target, source, opts) {
       addParticles(target.x, target.y, target.campType === "small" ? 28 : 55, pCol, 280, 0.9, 5.5);
       addParticles(target.x, target.y, target.campType === "small" ? 14 : 28, pCol2, 190, 0.75, 4.5);
       if (source && source.kind === "hero") {
-        gainGold(source, target.goldValue || 130, target);
-        gainXp(source, target.xpValue || 145);
+        var mGold = target.goldValue || 130;
+        var mXp = target.xpValue || 145;
+        var nearMonsterAllies = grantSharedKillGold(source, target, mGold);
+        gainXp(source, mXp);
+        var mAllyXpRatio = (typeof SHARE_MONSTER_ALLY_XP_RATIO === "number") ? SHARE_MONSTER_ALLY_XP_RATIO : 0.2;
+        var allyMonsterXp = Math.round(mXp * mAllyXpRatio);
+        if (allyMonsterXp > 0 && nearMonsterAllies.length > 0) {
+          nearMonsterAllies.forEach(function (ah) { gainXp(ah, allyMonsterXp); });
+        }
         var localTeamM = G.isSpectator ? "spec" : ((G.player && G.player.team) ? G.player.team : "blue");
         var srcVisM = source.isPlayer || typeof canTeamSee !== "function" || canTeamSee(localTeamM, source);
         if (target.buffType === "blue") {
@@ -1069,15 +1133,16 @@ function killUnit(target, source, opts) {
       }
     }
   } else if (target.kind === "minion") {
-    // 經驗：附近敵方英雄（560px 內存活敵方英雄）
+    // 經驗：附近敵方英雄（SHARE_GOLD_RANGE 內存活敵方英雄）
+    var shareRange = (typeof SHARE_GOLD_RANGE === "number") ? SHARE_GOLD_RANGE : 560;
     var nearEnemyHeroes = G.heroes.filter(function (h) {
-      return h.alive && h.team !== target.team && dist(h, target) < 560;
+      return h.alive && h.team !== target.team && dist(h, target) < shareRange;
     });
     nearEnemyHeroes.forEach(function (h) {
       gainXp(h, target.xpValue);
     });
     if (source && source.kind === "hero" && source.team !== target.team) {
-      gainGold(source, target.goldValue, target);
+      grantSharedKillGold(source, target, target.goldValue);
     } else if (nearEnemyHeroes.length > 0) {
       var fallbackGold = Math.round(target.goldValue * 0.75 / nearEnemyHeroes.length);
       if (fallbackGold > 0) {
@@ -1182,6 +1247,33 @@ function killUnit(target, source, opts) {
         });
       }
     }
+    // v1.2 任務 3：助攻判定（10 秒 G.time 窗口；直接參與敵方傷害/控制/減益，或間接增益擊殺隊友；同人最多計 1 次）
+    var assistCredited = {};
+    if (G.heroes) {
+      var harmMap = target.assistDamageBy || {};
+      var killerBuffMap = (killer && killer.assistBuffedBy) ? killer.assistBuffedBy : null;
+      for (var ai = 0; ai < G.heroes.length; ai++) {
+        var ah = G.heroes[ai];
+        if (!ah || ah.kind !== "hero" || ah.team !== killerTeam) continue;
+        if (killer && ah === killer) continue;
+        var ahid = ah.heroId;
+        if (!ahid || assistCredited[ahid]) continue;
+        var directHit = (typeof harmMap[ahid] === "number" && harmMap[ahid] >= G.time);
+        var indirectBuff = !!(killerBuffMap && typeof killerBuffMap[ahid] === "number" && killerBuffMap[ahid] >= G.time);
+        if (directHit || indirectBuff) {
+          assistCredited[ahid] = true;
+          ah.assists = (ah.assists || 0) + 1;
+          if (killer) {
+            var aRewardRatio = (typeof ASSIST_REWARD_RATIO === "number") ? ASSIST_REWARD_RATIO : 0.25;
+            var assistGold = Math.round(280 * aRewardRatio);
+            var assistXp = Math.round(190 * aRewardRatio);
+            if (assistGold > 0) gainGold(ah, assistGold, target);
+            if (assistXp > 0) gainXp(ah, assistXp);
+          }
+        }
+      }
+    }
+    target.assistDamageBy = {};
     // 任務六 / v1.1-a：傳說風格擊殺播報（雙圓頭像＋橫幅＋斜向紅斬擊；kill feed 保留）
     var prevStreak = target.streak || 0;
     target.streak = 0;
@@ -1771,7 +1863,7 @@ function basicAttack(h, aimAngle, targetMode, opts) {
           var extra = Math.round(fu.maxHp * 0.06);
           if (fu.kind === "monster") extra = Math.min(extra, 220);
           damage(fu, extra, h, { dmgType: "phys" });
-          if (fu.alive) applyStun(fu, 1.05, "暈眩");   // 任務六十五：移除擊退、拉長暈眩至 1.05s
+          if (fu.alive) applyStun(fu, 1.05, "暈眩", h);   // 任務六十五：移除擊退、拉長暈眩至 1.05s
         }
         if (!reducedMotion) G.cam.shake = Math.max(G.cam.shake, 10);
         if (h.isPlayer || fu.isPlayer) {
@@ -2383,7 +2475,7 @@ function castSkill(h, key, aim) {
       if (u.kind === "minion" || u.kind === "monster") qMaxHpExtra = Math.min(120, qMaxHpExtra);
       damage(u, qDmg + qMaxHpExtra, h, { skill: true, dmgType: "phys" });
       if (u.alive && G.time < (u.swordMarkUntil || 0)) {
-        applyStun(u, 0.5, "定身");
+        applyStun(u, 0.5, "定身", h);
       }
       addParticles(u.x, u.y - 10, 9, TEAM[h.team].light, 180, 0.35, 4);
     });
@@ -2523,7 +2615,7 @@ function castSkill(h, key, aim) {
     enemyUnitsOf(h.team).forEach(function (u) {
       if (dist(h, u) <= R + u.r) {
         damage(u, dmgW, h, { skill: true, dmgType: "phys" });
-        applySlow(u, 0.40, 1.5);
+        applySlow(u, 0.40, 1.5, h);
         u.swordMarkUntil = G.time + 2.0;   // 標記 2s 供 Q 定身銜接（規格未定時長，取連段窗口）
       }
     });
@@ -2808,7 +2900,7 @@ function peachExplodeW(h) {
     damage(u, dmg, h, { skill: true, dmgType: "magic" });
     if (u.alive) {
       knockbackUnit(h, u, 100, dash.angle);   // 任務二十七：沿施放方向統一擊退 100
-      applyStun(u, 0.65, "暈眩");
+      applyStun(u, 0.65, "暈眩", h);
     }
     addParticles(u.x, u.y - 10, 12, "#f9a8d4", 200, 0.4, 4);
   });
@@ -2855,7 +2947,7 @@ function peachCompleteR(h, channel) {
     if (isKongFlying(u)) return;
     if (dist(h, u) > 260 + u.r * 0.5) return;
     damage(u, rDmg, h, { skill: true, isUlt: true, dmgType: "magic" });
-    if (u.alive && applySleep(u, 2.0)) {
+    if (u.alive && applySleep(u, 2.0, h)) {
       slept = true;
     }
   });
@@ -2999,7 +3091,7 @@ function updateProjectiles(dt) {
         }
         if (tu.team !== p.team) {
           damage(tu, isMinion ? p.dmg * 0.5 : p.dmg, p.source, { skill: true, dmgType: "magic" });
-          if (tu.alive) applySlow(tu, isMinion ? 0.15 : 0.30, 1.8);
+          if (tu.alive) applySlow(tu, isMinion ? 0.15 : 0.30, 1.8, p.source);
           addParticles(tu.x, tu.y - 10, isMinion ? 6 : 12, "#ffffff", 150, 0.35, 3.5);
           addParticles(tu.x, tu.y - 10, isMinion ? 4 : 8, "#86efac", 115, 0.35, 3.5);
           if (!isMinion) {
@@ -3007,7 +3099,7 @@ function updateProjectiles(dt) {
               if (su === tu || isKongFlying(su)) return;
               if (distXY(p.x, p.y, su.x, su.y) <= 68 + su.r * 0.5) {
                 damage(su, p.dmg * 0.75, p.source, { skill: true, dmgType: "magic" });
-                if (su.alive) applySlow(su, 0.22, 1.5);
+                if (su.alive) applySlow(su, 0.22, 1.5, p.source);
               }
             });
             G.aoes.push({ kind: "ring", x: p.x, y: p.y, r: 68, t: 0, dur: 0.32, team: p.team });
@@ -3020,6 +3112,7 @@ function updateProjectiles(dt) {
             tu.speedBuffFactor = spdFactor;
             tu.speedBuffUntil = G.time + 2.0;
           }
+          if (p.source) recordAssistBuff(tu, p.source);
           addParticles(tu.x, tu.y - 12, isMinion ? 7 : 14, "#86efac", 135, 0.45, 3.5);
         }
         if (!p.passiveTriggered) {
@@ -3049,7 +3142,7 @@ function updateProjectiles(dt) {
           addParticles(cu.x, cu.y - 10, 7, "#38bdf8", 150, 0.35, 4);
         } else {
           damage(cu, p.dmg, p.source, { skill: true, dmgType: "magic" });
-          if (cu.alive && p.fullCharge) applySlow(cu, 0.05, 1.5);   // 任務六十五：蓄滿命中附加 5% 緩速 1.5s
+          if (cu.alive && p.fullCharge) applySlow(cu, 0.05, 1.5, p.source);   // 任務六十五：蓄滿命中附加 5% 緩速 1.5s
           if (cu.kind === "hero") samusTriggerPassive(p.source);
           addParticles(cu.x, cu.y - 10, p.fullCharge ? 26 : 14, "#38bdf8", 240, 0.5, 5);
           addParticles(cu.x, cu.y - 10, 10, "#ffffff", 170, 0.4, 4);
@@ -3141,7 +3234,7 @@ function updateProjectiles(dt) {
             p.state = "pull";
             p.hooked = hitU;
             p.life = 0.65;
-            applyStun(hitU, 0.45, "暈眩");
+            applyStun(hitU, 0.45, "暈眩", p.source);
             if (hitU.kind === "hero") {
               interruptRecall(hitU); interruptPeachChannel(hitU); interruptSamusBeam(hitU); interruptSamusCharge(hitU); interruptBrickR(hitU);
             }
@@ -3189,7 +3282,7 @@ function updateProjectiles(dt) {
           p.hitSet.push(u);
           damage(u, p.dmg, p.source, { skill: true, dmgType: "phys" });
           if (u.alive) {
-            applyStun(u, 0.60, "擊飛");
+            applyStun(u, 0.60, "擊飛", p.source);
           }
           addParticles(u.x, u.y - 10, 12, "#e0f2fe", 200, 0.45, 4);
         }
@@ -3207,10 +3300,11 @@ function updateProjectiles(dt) {
           if (distXY(p.tx, p.ty, u.x, u.y) <= bRad + u.r * 0.5) {
             damage(u, p.dmg, p.source, { skill: true, dmgType: "phys" });
             if (u.alive) {
-              applySlow(u, 0.22, 1.5);
+              applySlow(u, 0.22, 1.5, p.source);
               if (u.kind === "hero") {
                 u.sheikArmorShredUntil = G.time + 3.0;
                 u.sheikArmorShredPct = 0.18;
+                if (p.source) recordAssistHarm(u, p.source);
               }
             }
             addParticles(u.x, u.y - 10, 10, "#a855f7", 190, 0.4, 4);
@@ -3235,7 +3329,7 @@ function updateProjectiles(dt) {
           if (distXY(p.x, p.y, u.x, u.y) <= orbR + u.r * 0.5) {
             damage(u, p.dmg, p.source, { skill: true, dmgType: "magic", castId: p.castId });
             if (u.alive) {
-              applyStun(u, 0.90, "暈眩");
+              applyStun(u, 0.90, "暈眩", p.source);
             }
             addParticles(u.x, u.y - 10, 10, "#e879f9", 180, 0.4, 4);
           }
@@ -3278,7 +3372,7 @@ function updateProjectiles(dt) {
           if (p.markArmorBreak && u.alive) {   // 任務九破甲箭矢命中標記 3s
             u.armorBreakUntil = G.time + 3.0; u.armorBreakBy = p.source;
           }
-          if (p.slowFactor && u.alive) applySlow(u, p.slowFactor, p.slowDur || 1.2);
+          if (p.slowFactor && u.alive) applySlow(u, p.slowFactor, p.slowDur || 1.2, p.source);
           addParticles(u.x, u.y - 10, 8, p.color, 150, 0.35, 4);
           if (p.pierce) { p.hitSet.push(u); }
           else { dead = true; break; }
@@ -3348,7 +3442,7 @@ function updateAoes(dt) {
         if (distXY(a.x, a.y, u.x, u.y) > 95 + u.r * 0.5) return;
         if (u.kind === "hero") bombHitHero = true;
         damage(u, a.dmg, a.source, { skill: true, dmgType: "magic" });
-        if (u.alive) applySlow(u, 0.25, 1.2);
+        if (u.alive) applySlow(u, 0.25, 1.2, a.source);
         addParticles(u.x, u.y - 10, 10, "#f97316", 200, 0.4, 4.5);
       });
       if (bombHitHero) samusTriggerPassive(a.source);
@@ -3391,7 +3485,7 @@ function updateHeroCommon(h, dt) {
           if (distXY(ew.x, ew.y, u.x, u.y) <= ew.r + u.r * 0.5) {
             damage(u, eDmgB, h, { skill: true, dmgType: "phys" });
             if (u.alive) {
-              applyStun(u, 0.85, "暈眩");
+              applyStun(u, 0.85, "暈眩", h);
             }
             addParticles(u.x, u.y - 10, 10, "#fde047", 190, 0.4, 4);
           }
@@ -3431,7 +3525,7 @@ function updateHeroCommon(h, dt) {
             if (ad > ch.halfArc) return;
             damage(u, rTickDmg, h, { skill: true, isUlt: ch.ticks === 1, dmgType: "magic" });
             if (u.alive) {
-              applyStun(u, 0.36, "壓制");
+              applyStun(u, 0.36, "壓制", h);
               if (!hasSuperArmor(u) && !itemInvincible(u) && du > 48) {
                 var pa = safeAngleTo(u, h, ch.angle + Math.PI);
                 var pullStep = Math.min(28, du - 44);
@@ -3474,7 +3568,7 @@ function updateHeroCommon(h, dt) {
                 u.x = clamp(u.x + (cx - u.x) * 0.60, 46, WORLD.w - 46);
                 u.y = clamp(u.y + (cy - u.y) * 0.60, 60, WORLD.h - 60);
               }
-              applyStun(u, 0.70, "擊飛");
+              applyStun(u, 0.70, "擊飛", h);
             }
             addParticles(u.x, u.y - 10, 14, "#e11d48", 230, 0.45, 4.5);
           }
@@ -3517,6 +3611,7 @@ function updateHeroCommon(h, dt) {
         h.gold += goldGrant;
         h.goldEarned += goldGrant;
       }
+      pruneAssistMarks(h);
     }
   }
   // 任務三十六涅槃：2s 吟唱完成以 45% 生命原地復活（期間 damage/控制/移動/普攻/施放皆免疫或鎖定）
@@ -3548,6 +3643,7 @@ function updateHeroCommon(h, dt) {
       h.hp = h.maxHp; h.mp = h.maxMp; h.shield = 0;
       h.magicShield = 0; h.magicShieldUntil = 0; h.lastCombatAt = G.time;   // 任務三十六復活清魔盾/脫戰計時
       h.lastDamageHero = null; h.lastDamageHeroId = null; h.lastDamageTeam = null; h.lastDamageAt = -99;
+      h.assistDamageBy = {}; h.assistBuffedBy = {};
       h.stunUntil = 0; h.stunDur = 0; h.stunLabel = ""; h.slowUntil = 0; h.healCutUntil = 0; h.blueBuffUntil = 0; h.redBuffUntil = 0; h.epicBuffUntil = 0; clearDotEffects(h);
       h.fountainHealCutUntil = 0;   // 任務二十：復活清泉水禁療（技能等級/點數不重置）
       // 任務九：復活清 BUFF/標記/連段狀態，避免殘留
@@ -3800,7 +3896,7 @@ function updateHeroCommon(h, dt) {
             sPerp <= squad.halfW + u.r * 0.5) {
           var uDmg = (u.kind === "minion") ? squadDmg * 5.5 : squadDmg;
           damage(u, uDmg, h, { skill: true, isUlt: (squad.waves % 5 === 1), dmgType: "phys" });
-          if (u.alive) applySlow(u, 0.30, 1.2);
+          if (u.alive) applySlow(u, 0.30, 1.2, h);
           addParticles(u.x, u.y - 10, 12, "#fb923c", 220, 0.45, 5);
           addParticles(u.x, u.y - 10, 7, "#fde047", 170, 0.4, 4);
         }
@@ -3920,7 +4016,7 @@ function updateHeroCommon(h, dt) {
         if (proj >= -18 - u.r * 0.4 && proj <= kw.len + u.r * 0.5 && perp <= kw.halfW + u.r * 0.5) {
           damage(u, kDmg, h, { skill: true, dmgType: "phys" });
           if (u.alive) {
-            applyStun(u, 0.95, "暈眩");
+            applyStun(u, 0.95, "暈眩", h);
           }
           addParticles(u.x, u.y - 10, 10, "#d6a05a", 200, 0.4, 4);
         }
@@ -3963,7 +4059,7 @@ function updateHeroCommon(h, dt) {
         enemyUnitsOf(h.team).forEach(function (u) {
           if (distXY(h.x, h.y, u.x, u.y) <= 170 + u.r * 0.5) {
             damage(u, lDmg, h, { skill: true, isUlt: true, dmgType: "phys" });
-            if (u.alive) applySlow(u, 0.35, 1.5);
+            if (u.alive) applySlow(u, 0.35, 1.5, h);
             addParticles(u.x, u.y - 10, 10, "#fb923c", 230, 0.45, 5, "spark");
           }
         });
@@ -4080,7 +4176,7 @@ function updateHeroCommon(h, dt) {
       enemyUnitsOf(h.team).forEach(function (u) {
         if (dist(h, u) <= 80 + u.r * 0.5 && h.dashHitSet.indexOf(u) < 0) {
           h.dashHitSet.push(u);
-          applySlow(u, 0.25, 1.2);
+          applySlow(u, 0.25, 1.2, h);
           u.swordMarkUntil = G.time + 2.0;
           addParticles(u.x, u.y - 10, 8, "#fda4af", 160, 0.35, 4);
         }

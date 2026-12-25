@@ -140,6 +140,12 @@ var RESPAWN_TIME_RAMP_START = 180; // 3 分鐘後隨對局時間額外拉長復�
 var RESPAWN_PER_MIN_AFTER = 1.08;  // v1.2 任務 3：原 1.8 -> 60%
 var RESPAWN_MAX = 25.2;            // v1.2 任務 3：原 42 -> 60%
 var ITEM_SELL_RATIO = 0.7;   // 任務五十一：裝備出售退還購買價比例（70%）
+// v1.2 任務 4：84 分經濟分潤與助攻獎勵比例
+var SHARE_GOLD_RANGE = 560;
+var SHARE_KILLER_RATIO = 0.8;
+var SHARE_ALLY_RATIO = 0.4;            // 範圍內其餘存活隊友平分的總金錢池比例
+var SHARE_MONSTER_ALLY_XP_RATIO = 0.2;
+var ASSIST_REWARD_RATIO = 0.25;
 var PARTICLE_CAP_DESKTOP = 120, PARTICLE_CAP_PHONE = 75;
 var LOCKSTEP_HZ = 30;                 // 任務五十八：幀同步邏輯頻率（實測不順可集中切回 20）
 var LOCKSTEP_STEP_DT = 1 / LOCKSTEP_HZ;

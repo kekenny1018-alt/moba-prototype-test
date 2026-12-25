@@ -138,6 +138,7 @@ function initEpicMatch() {
     pitIndex: pitIdx,
     nextSpawnAt: EPIC_CONFIG.initialSpawn,
     kills: 0,
+    teamKills: { blue: 0, red: 0 },
     initialized: true
   };
   var mon = G.epicMonster;
@@ -167,7 +168,7 @@ function initEpicMatch() {
 
 function spawnEpicMonsterNow(mon, silent) {
   if (!mon || !G) return;
-  if (!G.epic) G.epic = { pitIndex: 0, nextSpawnAt: EPIC_CONFIG.initialSpawn, kills: 0, initialized: true };
+  if (!G.epic) G.epic = { pitIndex: 0, nextSpawnAt: EPIC_CONFIG.initialSpawn, kills: 0, teamKills: { blue: 0, red: 0 }, initialized: true };
   var pit = syncEpicMonsterToPit(mon, G.epic.pitIndex);
   mon.alive = true;
   mon.spawnedOnce = true;
@@ -208,7 +209,7 @@ function spawnEpicMonsterNow(mon, silent) {
 function onEpicMonsterKilled(mon, source) {
   if (!mon || !G) return;
   var killX = mon.x, killY = mon.y;
-  if (!G.epic) G.epic = { pitIndex: 0, nextSpawnAt: EPIC_CONFIG.initialSpawn, kills: 0, initialized: true };
+  if (!G.epic) G.epic = { pitIndex: 0, nextSpawnAt: EPIC_CONFIG.initialSpawn, kills: 0, teamKills: { blue: 0, red: 0 }, initialized: true };
   mon.aggro = null;
   mon.epicSlamWindup = null;
   mon.leashOutTimer = 0;
@@ -226,6 +227,10 @@ function onEpicMonsterKilled(mon, source) {
   }
 
   var killerTeam = (source && (source.team === "blue" || source.team === "red")) ? source.team : null;
+  if (killerTeam) {
+    if (!G.epic.teamKills) G.epic.teamKills = { blue: 0, red: 0 };
+    G.epic.teamKills[killerTeam] = (G.epic.teamKills[killerTeam] || 0) + 1;
+  }
   if (killerTeam && G.heroes) {
     for (var i = 0; i < G.heroes.length; i++) {
       var hh = G.heroes[i];
