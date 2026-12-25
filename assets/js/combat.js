@@ -2529,7 +2529,7 @@ function castSkill(h, key, aim) {
       if (dist(h, u) - u.r > 140) return;   // 瞄準 aimRadius 150，實際判定小 10（沿用既有慣例）
       var ad = Math.abs(angDiff(Math.atan2(u.y - h.y, u.x - h.x), aim.angle));
       if (ad > 1.0) return;
-      var qMaxHpExtra = (u.maxHp || 0) * 0.026;
+      var qMaxHpExtra = (u.maxHp || 0) * 0.022;
       if (u.kind === "minion" || u.kind === "monster") qMaxHpExtra = Math.min(360, qMaxHpExtra);
       damage(u, qDmg + qMaxHpExtra, h, { skill: true, dmgType: "phys" });
       if (u.alive && G.time < (u.swordMarkUntil || 0)) {

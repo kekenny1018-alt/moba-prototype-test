@@ -116,7 +116,7 @@ var ARCHETYPES = {
     passive: { name: "連斬劍意", icon: "⚔️", desc: "施放技能後 4 秒內下次普攻回復 55 + 0.17 AD 生命並使 Q 冷卻 -0.7 秒（內建冷卻 2.5 秒）。" },
     skills: {
       q: { name: "斷空斬",   icon: "🌙", cd: 4.6, mana: 28, aim: "fan", aimRadius: 150,
-           desc: "扇形斬擊附帶目標最大生命 2.6% 物理傷害；命中帶標記目標額外定身 0.5 秒。" },
+           desc: "扇形斬擊附帶目標最大生命 2.2% 物理傷害；命中帶標記目標額外定身 0.5 秒。" },
       w: { name: "震地裂斬", icon: "💥", cd: 8.5, mana: 38, aim: "self", aimRadius: 145,
            desc: "震擊周圍敵人緩速 40%（1.5 秒）並附帶標記，自身獲得護盾（1.8 秒）。" },
       e: { name: "影襲突進", icon: "⚡", cd: 7,   mana: 30, aim: "dash",
@@ -136,7 +136,7 @@ var ARCHETYPES = {
            desc: "指定區域經 0.34 秒預警後降下星芒，造成 345 + 0.72 AP 魔法傷害。" },
       w: { name: "曜光法球", icon: "🔮", cd: 8.0, mana: 50, aim: "line", aimLength: 340, aimRadius: 60,
            desc: "擲出法球命中或至終點爆開，造成 225 + 0.55 AP 魔法傷害並暈眩 0.90 秒。" },
-      e: { name: "秘能反噬", icon: "🛡️", cd: 9.5, mana: 45, aim: "self", aimRadius: 155,
+      e: { name: "秘能反噬", icon: "🛡️", cd: 8.5, mana: 45, aim: "self", aimRadius: 155,
            desc: "獲得 315 + 0.55 AP 護盾（3 秒），被擊破時周圍造成 285 + 0.68 AP 法傷並緩速 20%。" },
       r: { name: "終焉天罰", icon: "💥", cd: 42,  mana: 90, aim: "area", aimRadius: 155, castRange: 420,
            desc: "遠距指定大範圍區域經 0.72 秒預警後轟炸，造成 660 + 1.15 AP 魔法傷害。" }
