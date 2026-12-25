@@ -45,6 +45,7 @@ function updateMinion(m, dt) {
   m.atkCd -= dt; m.flash = Math.max(0, m.flash - dt);
   updatePoison(m);   // 任務二十六：中毒結算
   updateRedBurn(m);  // 任務五十三：紅 Buff 真傷灼燒結算
+  updateDemonBurn(m); // v1.2 任務 7：惡魔的微笑灼燒結算
   if (!m.alive) return;
   if (isStunned(m) || isSleeping(m)) { m.moving = false; return; }
   var pushSign = teamPushSign(m.team);   // 任務十四：沿 s 軸推向敵方
@@ -96,7 +97,7 @@ function updateMinion(m, dt) {
         ((target.kind === "hero" && hasItem(target, "paladin_shield") &&
           dist(m, target) <= 180) ? 1 / 0.84 : 1);
       var rampMin = Math.max(0, (G.time - MINION_RAMP_START) / 60);
-      var structMul = Math.min(MINION_STRUCT_MUL_CAP, 1 + rampMin * MINION_RAMP_STRUCT_PER_MIN);   // 任務六十二：3 分鐘起對建築逐分增傷
+      var structMul = 1 + rampMin * MINION_RAMP_STRUCT_PER_MIN;   // v1.2 任務 6：移除對建築增傷上限
       if (m.type === "caster") {
         var cDmg = m.ad * ((target.kind === "tower" || target.kind === "nexus") ? structMul : 1);
         G.projectiles.push({ kind: "caster", team: m.team, source: m, target: target,

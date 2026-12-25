@@ -120,19 +120,21 @@ var JUNGLE_LEASH_GRACE = 1.1;    // v1.1-e：超出拉脫半徑後的緩衝秒�
 var KILL_CREDIT_WINDOW = 7.0;    // v1.1-f：非英雄最後一擊時，近期敵方英雄造成傷害的擊殺歸屬窗口（秒）
 var JUNGLE_LEASH_HEAL_RATE = 0.22; // 任務六十一：野怪拉脫回巢每秒回血比例調回 22%/s（0.15 -> 0.22）
 var BLUE_BUFF_RESPAWN = BUFF_RESPAWN;
-var TOWER_HP_OUTER = 4000, TOWER_HP_INNER = 3000, NEXUS_HP = 3600;
-var TOWER_BASE_DMG = 142, TOWER_DMG_PER_MIN = 9.5;   // 任務四十八：防禦塔基礎傷害上修約 +35%（105->142，每分鐘成長 7->9.5）
-var TOWER_HERO_HIT_CAP = TOWER_HP_OUTER / 8;   // 任務四十七/五十九：英雄對防禦塔/主堡單次總傷害上限為外塔血量 1/8（目前 4000/8 = 500；無兵線時同步 x0.10 = 50）
+var TOWER_HP_OUTER = 9000, TOWER_HP_INNER = 10500, NEXUS_HP = 12000;
+var TOWER_BASE_DMG = 426, TOWER_DMG_PER_MIN = 28.5;   // v1.2 任務 6：防禦塔基礎傷害與成長 ×3.0（142->426、9.5->28.5）
+var TOWER_DAMAGE_REDUCTION = 0.30; // v1.2 任務 6（方案 A）：防禦塔與主堡固定 30% 減傷（真實傷害無視）
+var TOWER_HERO_HIT_CAP = 1000;     // v1.2 任務 6（方案 A）：英雄對防禦塔/主堡單次總傷害上限 1000（巨龍 Buff 同步 ×1.20 = 1200、無兵 ×0.10 = 100）
+var TOWER_HERO_MAX_STACKS = 6;     // v1.2 任務 6（方案 A）：對英雄連擊疊傷上限 6 層（每層 +50%，上限 4.0x）
 var TOWER_MINION_DMG_MUL = 0.56;   // 任務五十九：防禦塔對小兵傷害倍率（原寫死 1.3 -> 0.56，配合 3 兵波讓近戰兵多扛 2–3 下）
 var TOWER_NO_MINION_MUL = 0.10;    // 任務五十九/六十二：無己方小兵時英雄打塔減傷與單次上限倍率維持 0.10（為有兵時 1/10）
 var PASSIVE_GOLD_PER_SEC = 9.0;    // 任務六十二：被動金錢 7.5 -> 9.0/s（每秒整數發放 9 金）
 var MINION_RAMP_START = 180;       // 任務六十二：小兵於 3 分鐘（180s）起每分鐘強化
-var MINION_RAMP_HP_PER_MIN = 0.16; // 3 分鐘後每分鐘 +16% 血量（上限 3.5x）
-var MINION_RAMP_AD_PER_MIN = 0.20; // 3 分鐘後每分鐘 +20% 攻擊（上限 3.8x）
-var MINION_RAMP_STRUCT_PER_MIN = 0.20; // 3 分鐘後每分鐘對建築增傷 +20%（上限 3.6x）
-var MINION_HP_SCALE_CAP = 3.5;
-var MINION_AD_SCALE_CAP = 3.8;
-var MINION_STRUCT_MUL_CAP = 3.6;
+var MINION_RAMP_HP_PER_MIN = 0.16; // 3 分鐘後每分鐘 +16% 血量（v1.2 任務 6 移除上限）
+var MINION_RAMP_AD_PER_MIN = 0.20; // 3 分鐘後每分鐘 +20% 攻擊（v1.2 任務 6 移除上限）
+var MINION_RAMP_STRUCT_PER_MIN = 0.20; // 3 分鐘後每分鐘對建築增傷 +20%（v1.2 任務 6 移除上限）
+var MINION_HP_SCALE_CAP = Infinity;
+var MINION_AD_SCALE_CAP = Infinity;
+var MINION_STRUCT_MUL_CAP = Infinity;
 var FINALE_TIME = 300;             // 任務六十二：5 分鐘進入決戰時刻加速出兵（21s -> 15s）
 var RESPAWN_BASE = 3;              // v1.2 任務 3：原 5 -> 60%
 var RESPAWN_PER_LV = 0.84;         // v1.2 任務 3：原 1.4 -> 60%
@@ -156,9 +158,9 @@ initLane(260, 1820, 3640, 260);   // 任務六十九：左下->右上斜向放�
 
 /* 任務五十三/六十九：斜向地圖 180° 點對稱野區配置（藍側 3 組＋紅側 180° 鏡像 3 組） */
 var JUNGLE_CAMP_TYPES = {
-  blue:  { label: "藍 Buff", icon: "🔵", r: 30, hp: 1350, hpPerMin: 55, hpPerRespawn: 200, ad: 38, adPerRespawn: 4, atkCd: 1.10, speed: 110, gold: 130, xp: 145, healPct: 0, healFlat: 240, respawn: BUFF_RESPAWN,       buff: "blue" },
-  red:   { label: "紅 Buff", icon: "🔴", r: 30, hp: 1350, hpPerMin: 55, hpPerRespawn: 200, ad: 42, adPerRespawn: 4, atkCd: 1.05, speed: 112, gold: 130, xp: 145, healPct: 0, healFlat: 240, respawn: BUFF_RESPAWN,       buff: "red"  },
-  small: { label: "小野怪",  icon: "🌿", r: 21, hp: 580,  hpPerMin: 26, hpPerRespawn: 85,  ad: 16, adPerRespawn: 2, atkCd: 1.15, speed: 105, gold: 75,  xp: 85,  healPct: 0, healFlat: 140, respawn: SMALL_CAMP_RESPAWN, buff: null   }
+  blue:  { label: "藍 Buff", icon: "🔵", r: 30, hp: 4050, hpPerMin: 165, hpPerRespawn: 600, ad: 114, adPerRespawn: 12, atkCd: 1.10, speed: 110, gold: 130, xp: 145, healPct: 0, healFlat: 720, respawn: BUFF_RESPAWN,       buff: "blue" },
+  red:   { label: "紅 Buff", icon: "🔴", r: 30, hp: 4050, hpPerMin: 165, hpPerRespawn: 600, ad: 126, adPerRespawn: 12, atkCd: 1.05, speed: 112, gold: 130, xp: 145, healPct: 0, healFlat: 720, respawn: BUFF_RESPAWN,       buff: "red"  },
+  small: { label: "小野怪",  icon: "🌿", r: 21, hp: 1740, hpPerMin: 78,  hpPerRespawn: 255, ad: 48,  adPerRespawn: 6,  atkCd: 1.15, speed: 105, gold: 75,  xp: 85,  healPct: 0, healFlat: 420, respawn: SMALL_CAMP_RESPAWN, buff: null   }
 };
 var JUNGLE_CAMPS = (function () {
   var defs = [

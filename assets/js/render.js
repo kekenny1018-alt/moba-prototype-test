@@ -259,11 +259,12 @@ function drawBar(x, y, w, h, ratio, color, now, noLowFlash) {
    小兵/野怪無刻度無數字，塔/主堡維持剩餘血量數字（drawStructureHpNumber）。 */
 function drawHeroHpTicks(x, y, w, h, maxHp) {
   if (!(maxHp > 250)) return;
-  var step = maxHp < 1000 ? 250 : 500;
+  var step = maxHp >= 3000 ? 1000 : (maxHp < 1000 ? 250 : 500);
+  var majorStep = maxHp >= 3000 ? 5000 : 1000;
   ctx.lineCap = "butt";
   for (var v = step; v < maxHp; v += step) {
     var tx = Math.round(x - w / 2 + w * (v / maxHp)) + 0.5;
-    var isMajor = v % 1000 === 0;
+    var isMajor = v % majorStep === 0;
     ctx.strokeStyle = isMajor ? "rgba(4,8,16,.88)" : "rgba(6,12,22,.62)";
     ctx.lineWidth = isMajor ? 1.4 : 1;
     ctx.beginPath();

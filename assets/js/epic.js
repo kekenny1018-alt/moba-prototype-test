@@ -32,11 +32,11 @@ var EPIC_CONFIG = {
 function calcEpicMaxHp(timeSec, killsCount) {
   var mins = Math.max(0, (timeSec || 0) / 60);
   var late = Math.max(0, mins - 6);
-  return Math.round(3200 + mins * 520 + late * 360 + (killsCount || 0) * 450);
+  return Math.round(9600 + mins * 1560 + late * 1080 + (killsCount || 0) * 1350);
 }
 
 function calcEpicAd(timeSec, killsCount) {
-  return Math.round(58 + Math.max(0, (timeSec || 0) / 60) * 7.5 + (killsCount || 0) * 8);
+  return Math.round(174 + Math.max(0, (timeSec || 0) / 60) * 22.5 + (killsCount || 0) * 24);
 }
 
 function getEpicPit(idx) {
@@ -83,9 +83,9 @@ function makeEpicMonster() {
     homeX: pit.x,
     homeY: pit.y,
     r: EPIC_CONFIG.r,
-    hp: 3200,
-    maxHp: 3200,
-    ad: 58,
+    hp: 9600,
+    maxHp: 9600,
+    ad: 174,
     speed: EPIC_CONFIG.speed,
     atkCdBase: EPIC_CONFIG.atkCd,
     goldValue: EPIC_CONFIG.teamGold,
@@ -124,6 +124,9 @@ function makeEpicMonster() {
     redBurnDps: 0,
     redBurnSource: null,
     redBurnTickAt: 0,
+    demonBurnUntil: 0,
+    demonBurnSource: null,
+    demonBurnTickAt: 0,
     toadShieldUntil: 0,
     toadOwner: null,
     toadDps: 0,
@@ -162,6 +165,9 @@ function initEpicMatch() {
   mon.leashOutTimer = 0;
   mon.epicAtkCount = 0;
   mon.epicSlamWindup = null;
+  mon.demonBurnUntil = 0;
+  mon.demonBurnSource = null;
+  mon.demonBurnTickAt = 0;
   mon.maxHp = calcEpicMaxHp(0, 0);
   mon.hp = mon.maxHp;
   mon.ad = calcEpicAd(0, 0);
@@ -177,6 +183,9 @@ function spawnEpicMonsterNow(mon, silent) {
   mon.leashOutTimer = 0;
   mon.epicAtkCount = 0;
   mon.epicSlamWindup = null;
+  mon.demonBurnUntil = 0;
+  mon.demonBurnSource = null;
+  mon.demonBurnTickAt = 0;
   mon.maxHp = calcEpicMaxHp(G.time, G.epic.kills || 0);
   mon.hp = mon.maxHp;
   mon.ad = calcEpicAd(G.time, G.epic.kills || 0);
@@ -304,6 +313,7 @@ function updateEpicMonster(mon, dt) {
   mon.atkCd -= dt;
   if (typeof updatePoison === "function") updatePoison(mon);
   if (typeof updateRedBurn === "function") updateRedBurn(mon);
+  if (typeof updateDemonBurn === "function") updateDemonBurn(mon);
   if (!mon.alive) return;
   if ((typeof isStunned === "function" && isStunned(mon)) ||
       (typeof isSleeping === "function" && isSleeping(mon))) {

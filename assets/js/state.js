@@ -88,6 +88,97 @@ function sellItem(h, slotIndex) {
   if (!hasItem(h, "omni_weapon")) h.omniArmed = false;
   return { item: item, refund: refund, slotIndex: slotIndex };
 }
+// v1.2 任務 7 補強：標籤驅動動態推薦出裝與克制邏輯（依 buildRole / threatTags，不寫死英雄 ID）
+function recommendedBuildOrder(h) {
+  if (!h) return [];
+  var fullRec = (REC_ORDER[h.archetype] || REC_ORDER.ranged).slice();
+  var order = fullRec.slice(0, MAX_ITEMS);
+  var arch = ARCHETYPES[h.archetype] || {};
+  var role = arch.buildRole || "marksman";
+  var shoeIds = ["atkspd_boots", "mpen_boots", "cdr_boots", "mr_boots", "armor_boots"];
+  var foes = (typeof G !== "undefined" && G && G.heroes)
+    ? G.heroes.filter(function (o) { return o && o.team !== h.team; })
+    : [];
+  if (foes.length > 0) {
+    var apBurstCount = 0, apDpsCount = 0, apAnyCount = 0, hasCrit = false, hasHealer = false;
+    foes.forEach(function (f) {
+      var fArch = ARCHETYPES[f.archetype] || {};
+      var tags = fArch.threatTags || [];
+      if (tags.indexOf("ap_burst") >= 0) apBurstCount++;
+      if (tags.indexOf("ap_dps") >= 0) apDpsCount++;
+      if (tags.indexOf("ap") >= 0) apAnyCount++;
+      if (tags.indexOf("crit") >= 0) hasCrit = true;
+      if (tags.indexOf("healer") >= 0) hasHealer = true;
+    });
+    var apThreatCount = apBurstCount + apDpsCount;
+
+    // 1. 鞋子切換（僅 tank 與 fighter）
+    if (role === "tank" || role === "fighter") {
+      var shoeIdx = -1;
+      for (var si = 0; si < order.length; si++) {
+        if (shoeIds.indexOf(order[si]) >= 0) { shoeIdx = si; break; }
+      }
+      if (shoeIdx >= 0) {
+        order[shoeIdx] = (apThreatCount >= 1 || apAnyCount >= 2) ? "mr_boots" : "armor_boots";
+      }
+    }
+
+    // 2. 法防與反爆擊切換
+    var fighterMrSlotUsed = false;
+    if (role === "tank") {
+      if ((apBurstCount >= 1 && apDpsCount >= 1) || apThreatCount >= 2) {
+        order[3] = "fairy_pendant";
+        order[4] = "druid_armor";
+      } else if (apBurstCount >= 1) {
+        order[3] = "fairy_pendant";
+      } else if (apDpsCount >= 1) {
+        order[3] = "druid_armor";
+      } else if (apThreatCount === 0 && hasCrit) {
+        order[3] = "guard_shield";
+      }
+    } else if (role === "fighter") {
+      if (apThreatCount >= 1) {
+        order[4] = "druid_armor";
+        fighterMrSlotUsed = true;
+      }
+    } else if (role === "marksman" || role === "assassin") {
+      if (apThreatCount >= 2) {
+        order[5] = "demon_slash";
+      }
+    }
+
+    // 3. 高回復克制（自動補拘魂；assassin / marksman / tank 不出）
+    if (hasHealer) {
+      if (role === "mage" || role === "support") {
+        if (order.indexOf("soul_record") < 0) order[4] = "soul_record";
+      } else if (role === "fighter") {
+        if (order.indexOf("soul_blade") < 0) {
+          order[fighterMrSlotUsed ? 3 : 4] = "soul_blade";
+        }
+      }
+    }
+  }
+
+  // 去重防呆與維持長度 6
+  var dedup = [], hasShoeInList = false;
+  for (var di = 0; di < order.length; di++) {
+    var oid = order[di];
+    if (!oid || dedup.indexOf(oid) >= 0) continue;
+    if (shoeIds.indexOf(oid) >= 0) {
+      if (hasShoeInList) continue;
+      hasShoeInList = true;
+    }
+    dedup.push(oid);
+  }
+  for (var fi = 0; fi < fullRec.length && dedup.length < MAX_ITEMS; fi++) {
+    var fid = fullRec[fi];
+    if (!fid || dedup.indexOf(fid) >= 0) continue;
+    if (shoeIds.indexOf(fid) >= 0 && hasShoeInList) continue;
+    if (shoeIds.indexOf(fid) >= 0) hasShoeInList = true;
+    dedup.push(fid);
+  }
+  return dedup.slice(0, MAX_ITEMS);
+}
 function recommendedItems(h) {
   if (!h) return [];
   // 任務六十二：若有預購大裝，優先推薦買得起的前置小裝；買得起大裝本身時優先推該大裝
@@ -112,40 +203,7 @@ function recommendedItems(h) {
       return [];
     }
   }
-  var order = (REC_ORDER[h.archetype] || REC_ORDER.ranged).slice();
-  // 依對手類型動態調整：對法師推魔防、對物理推物防、對坦克推穿透/重傷
-  var foes = (typeof G !== "undefined" && G && G.heroes)
-    ? G.heroes.filter(function (o) { return o && o.team !== h.team; })
-    : [];
-  if (foes.length > 0) {
-    var counter = null;
-    // v1.2 任務 5：克制推薦檢查敵方全隊（不再只看第 0 格）
-    var hasApFoe = foes.some(function (f) {
-      return f.archetype === "mage" || f.archetype === "peach" || f.archetype === "samus";
-    });
-    var hasTankFoe = foes.some(function (f) {
-      return f.archetype === "tank" || f.archetype === "kong";
-    });
-    if (hasApFoe)
-      counter = (h.archetype === "tank" || h.archetype === "melee" || h.archetype === "kong")
-        ? "fairy_pendant" : "mr_boots";
-    else if (hasTankFoe)
-      counter = (h.archetype === "mage" || h.archetype === "samus" || h.archetype === "peach")
-        ? "chaos" : "steel_spear";
-    else
-      counter = (h.archetype === "tank" || h.archetype === "kong") ? "guard_shield" : "armor_boots";
-    if (counter && h.items.indexOf(counter) < 0) {
-      order = order.filter(function (id) { return id !== counter; });
-      // 克制鞋取代推薦序中的鞋位，避免買兩雙鞋佔格
-      var shoeIds = ["atkspd_boots", "mpen_boots", "cdr_boots", "mr_boots", "armor_boots"];
-      var shoeIdx = -1;
-      if (shoeIds.indexOf(counter) >= 0)
-        for (var si = 0; si < order.length; si++)
-          if (shoeIds.indexOf(order[si]) >= 0) { shoeIdx = si; break; }
-      if (shoeIdx >= 0) order[shoeIdx] = counter;
-      else order.splice(Math.min(1, order.length), 0, counter);   // 插在第 2 位，快速推薦看得到
-    }
-  }
+  var order = recommendedBuildOrder(h);
   // 任務三十七：已持有任一雙鞋時，推薦序移除其他鞋，避免克制鞋買完後
   // 又照原 REC_ORDER 買第二雙鞋佔格（AI/訓練滿裝同樣受益）。
   var allShoeIds = ["atkspd_boots", "mpen_boots", "cdr_boots", "mr_boots", "armor_boots"];
@@ -311,6 +369,7 @@ function makeHero(team, archetype, x, y, isPlayer) {
     itemInvincibleUntil: 0, tenacityUntil: 0, atkSpdDownUntil: 0,
     flameTickAt: 0, demonBurnUntil: 0, demonBurnDps: 0,
     demonBurnSource: null, demonBurnTickAt: 0,
+    druidCdUntil: 0, druidHealUntil: 0, druidHealRate: 0, blessingUntil: 0,
     redBurnUntil: 0, redBurnDps: 0, redBurnSource: null, redBurnTickAt: 0,
     itemSpeedUntil: 0, itemSpeedFactor: 0,
     cds: { q: 0, w: 0, e: 0, r: 0 }, cdTotals: { q: 1, w: 1, e: 1, r: 1 }, atkCd: 0, atkAnim: 0, atkAnimAngle: 0, atkFaceAngle: initFacing, atkFaceTimer: 0, castAnim: 0,
@@ -389,8 +448,13 @@ function heroStats(h) {
   var lvStep = (h.level - 1) * 0.72;
   var apNow = (arch.ap + arch.apGrowth * lvStep + h.bonusAp + (h.magePermAp || 0)) * d.skillMul *
     (1 + (h.apPct || 0));   // 任務三十六皇冠：總法強 +30%
-  // 極寒：法強 10% 轉雙防（百分點），各上限 22%（任務三十七收斂）
-  var extremeDef = hasItem(h, "extreme_cold") ? Math.min(0.22, apNow * 0.0010) : 0;
+  // 極寒：法強轉雙防（v1.2 任務 7：每 300 AP +5%，各上限 15%）
+  var extremeDef = hasItem(h, "extreme_cold") ? Math.min(0.15, (apNow / 300) * 0.05) : 0;
+  // 庇護聖徽光環（v1.2 任務 7）：380px 內其他友方英雄 +8% 雙防（不疊加，遵守 65% 上限）
+  var aegisDefBonus = (typeof G !== "undefined" && G && G.heroes && G.heroes.some(function (o) {
+    return o && o !== h && o.alive && o.team === h.team &&
+      hasItem(o, "aegis_emblem") && distXY(h.x, h.y, o.x, o.y) <= 380;
+  })) ? 0.08 : 0;
   // 任務四十五攻速加算化：裝備攻速、炎怒疊層與技能/被動攻速改為加算並夾上限 2.35，降攻速減益仍以乘算套用
   var furyBonus = 0, atkDebuffMul = 1;
   if (typeof G !== "undefined" && G) {
@@ -412,9 +476,11 @@ function heroStats(h) {
       skillAtkBonus += 0.24;
     if (h.archetype === "fox" && G.time < (h.foxAtkSpdUntil || 0))
       skillAtkBonus += 0.30;
+    if (G.time < (h.blessingUntil || 0))
+      skillAtkBonus += 0.20;
   }
-  // 任務三十六生命法杖：每 10% 魔吸轉 3% 冷卻（比例換算、上限 +12%）
-  var lifeCdr = hasItem(h, "life_staff") ? Math.min(0.12, (h.spellVamp || 0) * 0.3) : 0;
+  // 破陣戰矛脫戰移速 +8%（v1.2 任務 7：與仙靈/長生共用 lastCombatAt >= 4.0）
+  var outOfCombatSpeed = (typeof G !== "undefined" && G && (G.time - (h.lastCombatAt || 0) >= 4.0) && hasItem(h, "break_spear")) ? 0.08 : 0;
   return {
     maxHp: Math.round((arch.hp + arch.hpGrowth * lvStep + h.bonusHp) * d.hpMul) + (h.trainHpBonus || 0),
     maxMp: arch.mp + arch.mpGrowth * lvStep + h.bonusMp,
@@ -437,15 +503,17 @@ function heroStats(h) {
           return a.kind === "sheikSmoke" && a.source === h &&
             distXY(h.x, h.y, a.x, a.y) <= a.r;
         })) ? 0.14 : 0) +
-      ((h.archetype === "assassin" && h.yoneE) ? 0.22 : 0)) +
+      ((h.archetype === "assassin" && h.yoneE) ? 0.22 : 0) +
+      outOfCombatSpeed +
+      ((typeof G !== "undefined" && G && G.time < (h.blessingUntil || 0)) ? 0.10 : 0)) +
       (h.bonusSpeedFlat || 0)) *
       ((h.archetype === "kong" && h.kongChargingQ) ? 0.65 :
        ((h.archetype === "samus" && h.samusChargingQ)
          ? ((h.samusChargeTime || 0) >= (h.samusMaxCharge || 1.25) ? 0.75 : 0.80) : 1)),   // 任務六十七：薩姆斯蓄能 1.25s
     range: arch.range +
       ((typeof G !== "undefined" && G && G.time < (h.overloadUntil || 0)) ? 35 : 0),
-    armor: Math.min(0.50, arch.armor + (arch.armorGrowth || 0) * lvStep + h.bonusArmor + extremeDef),
-    mr: Math.min(0.50, (arch.mr || 0) + (arch.mrGrowth || 0) * lvStep + h.bonusMr + extremeDef),
+    armor: Math.min(0.65, arch.armor + (arch.armorGrowth || 0) * lvStep + h.bonusArmor + extremeDef + aegisDefBonus),
+    mr: Math.min(0.65, (arch.mr || 0) + (arch.mrGrowth || 0) * lvStep + h.bonusMr + extremeDef + aegisDefBonus),
     armorPen: Math.min(0.45, h.armorPen),
     magicPen: Math.min(0.45, h.magicPen),
     flatArmorPen: h.flatArmorPen || 0,
@@ -456,7 +524,7 @@ function heroStats(h) {
     tenacity: Math.min(0.40, (h.bonusTenacity || 0) +
       ((typeof G !== "undefined" && G && G.time < (h.tenacityUntil || 0)) ? 0.25 : 0)),
     skillMul: d.skillMul,
-    cdr: Math.min(0.5, h.bonusCdr + lifeCdr + (hasBuff ? 0.15 : 0))
+    cdr: Math.min(0.5, h.bonusCdr + (hasBuff ? 0.15 : 0))
   };
 }
 function refreshHero(h, keepRatio) {
@@ -517,6 +585,7 @@ function resetPassiveState(h) {
   h.steelStacks = 0; h.steelUntil = 0; h.omniArmed = false;
   h.furyStacks = 0; h.furyUntil = 0; h.magicShield = 0; h.magicShieldUntil = 0;
   h.demonBurnUntil = 0; h.demonBurnDps = 0; h.demonBurnSource = null;
+  h.druidHealUntil = 0; h.druidHealRate = 0; h.blessingUntil = 0;
   h.itemInvincibleUntil = 0; h.tenacityUntil = 0; h.atkSpdDownUntil = 0;
   h.itemSpeedUntil = 0; h.itemSpeedFactor = 0; h.nirvanaUntil = 0; h.nirvanaStasisUntil = 0;
   h.stunDur = 0; h.stunLabel = ""; h.sleepDur = 0; h.kongSuperArmorDur = 0;
@@ -552,6 +621,7 @@ function makeMonster(camp) {
     shield: 0, shieldUntil: 0, sleepUntil: 0,
     poisonUntil: 0, poisonDps: 0, poisonSource: null, poisonTickAt: 0,
     redBurnUntil: 0, redBurnDps: 0, redBurnSource: null, redBurnTickAt: 0,
+    demonBurnUntil: 0, demonBurnSource: null, demonBurnTickAt: 0,
     toadShieldUntil: 0, toadOwner: null, toadDps: 0,
     speedBuffUntil: 0, speedBuffFactor: 0
   };
@@ -726,8 +796,8 @@ function spawnWave() {
   G.waveCount++;
   var baseScale = 1 + Math.min(G.time, MINION_RAMP_START) / 60 * 0.04;
   var rampMin = Math.max(0, (G.time - MINION_RAMP_START) / 60);
-  var hpScale = Math.min(MINION_HP_SCALE_CAP, baseScale + rampMin * MINION_RAMP_HP_PER_MIN);
-  var adScale = Math.min(MINION_AD_SCALE_CAP, baseScale + rampMin * MINION_RAMP_AD_PER_MIN);
+  var hpScale = baseScale + rampMin * MINION_RAMP_HP_PER_MIN;
+  var adScale = baseScale + rampMin * MINION_RAMP_AD_PER_MIN;
   ["blue", "red"].forEach(function (team) {
     var pushSign = teamPushSign(team);   // 任務十四：沿 s 軸推向敵方（藍 +1 / 紅 -1）
     // 任務五十八：兵線改為固定一波 3 隻（2 近戰 + 1 遠程；拆掉對方內塔後 1 隻近戰升級為攻城車）
@@ -744,9 +814,9 @@ function spawnWave() {
       var laneOff = [-26, 0, 26][i % 3];
       // 任務五十八經濟重校（3 隻/波）：單波總金錢 62*2+56 = 180（原 40*3+30*2 = 180）、
       // 單波總經驗 68*2+64 = 200（原 42*3+37*2 = 200），維持第一波穩升 2 等與整體發育節奏
-      var base = type === "melee" ? { hp: 490, ad: 12, range: 42, r: 17, speed: 92, gold: 62, xp: 68 }
-               : type === "caster" ? { hp: 340, ad: 15, range: 155, r: 15, speed: 92, gold: 56, xp: 64 }
-               : { hp: 1220, ad: 24, range: 52, r: 26, speed: 78, gold: 110, xp: 135 };
+      var base = type === "melee" ? { hp: 1600, ad: 36, range: 42, r: 17, speed: 92, gold: 62, xp: 68 }
+               : type === "caster" ? { hp: 1400, ad: 45, range: 155, r: 15, speed: 92, gold: 56, xp: 64 }
+               : { hp: 3800, ad: 72, range: 52, r: 26, speed: 78, gold: 110, xp: 135 };
       var sp = lanePoint(spawnS + pushSign * (i % 3) * 34, laneOff);
       G.minions.push({
         id: "m" + (++G._nextNetId),
