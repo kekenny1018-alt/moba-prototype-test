@@ -99,7 +99,11 @@ function buildSeatCard(slot, isHost, roomLocked) {
   } else {
     if (isSlotHost) roleBadge.textContent = isMe ? "👑 房主（你）" : "👑 房主";
     else if (slot.type === "human") roleBadge.textContent = isMe ? "🧑 你" : (slot.online === false ? "⚠️ 離線" : "🧑 玩家");
-    else if (isBot) roleBadge.textContent = "🤖 標準電腦";
+    else if (isBot) {
+      var bdk = (slot.aiDiff && typeof DIFFS !== "undefined" && DIFFS[slot.aiDiff]) ? slot.aiDiff : "normal";
+      var bdl = (typeof DIFFS !== "undefined" && DIFFS[bdk]) ? DIFFS[bdk].label : "標準";
+      roleBadge.textContent = "🤖 " + bdl + "電腦";
+    }
     else roleBadge.textContent = "空位";
   }
   head.appendChild(idBadge);
@@ -109,14 +113,80 @@ function buildSeatCard(slot, isHost, roomLocked) {
   body.className = "lobby-seat-body";
   var nameEl = document.createElement("div");
   nameEl.className = "lobby-seat-name" + (isEmpty ? " is-muted" : "");
+  var botHeroArch = (isBot && slot.botHeroId && typeof ARCHETYPES !== "undefined") ? ARCHETYPES[slot.botHeroId] : null;
+  var botHeroLabel = botHeroArch
+    ? ((botHeroArch.icon || "⚔️") + " " + (typeof shortHeroName === "function" ? shortHeroName(botHeroArch) : botHeroArch.blueName))
+    : "";
   if (isEmpty) nameEl.textContent = isSpec ? "空位（點擊切換觀戰）" : "可加入 / 可換位";
-  else if (isBot) nameEl.textContent = "標準電腦（開戰隨機英雄）";
+  else if (isBot) nameEl.textContent = botHeroArch ? ("標準電腦 · " + botHeroLabel) : "標準電腦（開戰隨機）";
   else nameEl.textContent = slot.name || getTeamDefaultName(slot.team);
   body.appendChild(nameEl);
 
   var foot = document.createElement("div");
   foot.className = "lobby-seat-foot";
-  if (canSwap) {
+  if (isBot && !isSpec) {
+    var botDiffKey = (slot.aiDiff && typeof DIFFS !== "undefined" && DIFFS[slot.aiDiff]) ? slot.aiDiff : "normal";
+    var botDiffLabel = (typeof DIFFS !== "undefined" && DIFFS[botDiffKey]) ? DIFFS[botDiffKey].label : "標準";
+    var botCtrls = document.createElement("div");
+    botCtrls.className = "lobby-bot-controls";
+    if (isHost && !roomLocked && typeof ARCHETYPES !== "undefined") {
+      var sel = document.createElement("select");
+      sel.className = "lobby-bot-hero-sel";
+      sel.setAttribute("aria-label", "預選電腦角色");
+      var optRnd = document.createElement("option");
+      optRnd.value = "random";
+      optRnd.textContent = "🎲 隨機";
+      sel.appendChild(optRnd);
+      Object.keys(ARCHETYPES).forEach(function (hid) {
+        var ar = ARCHETYPES[hid];
+        var opt = document.createElement("option");
+        opt.value = hid;
+        opt.textContent = (ar.icon || "⚔️") + " " + (typeof shortHeroName === "function" ? shortHeroName(ar) : ar.blueName);
+        sel.appendChild(opt);
+      });
+      sel.value = botHeroArch ? slot.botHeroId : "random";
+      var stopSelEvt = function (e) { e.stopPropagation(); };
+      sel.addEventListener("click", stopSelEvt);
+      sel.addEventListener("pointerdown", stopSelEvt);
+      sel.addEventListener("keydown", stopSelEvt);
+      sel.addEventListener("change", function (e) {
+        e.stopPropagation();
+        NET.setBotHero(slotId, sel.value === "random" ? null : sel.value);
+      });
+      botCtrls.appendChild(sel);
+      if (typeof DIFFS !== "undefined") {
+        var diffSel = document.createElement("select");
+        diffSel.className = "lobby-bot-diff-sel";
+        diffSel.setAttribute("aria-label", "電腦難度");
+        ["easy", "normal", "hard", "expert"].forEach(function (dk) {
+          if (!DIFFS[dk]) return;
+          var dopt = document.createElement("option");
+          dopt.value = dk;
+          dopt.textContent = DIFFS[dk].label;
+          diffSel.appendChild(dopt);
+        });
+        diffSel.value = botDiffKey;
+        diffSel.addEventListener("click", stopSelEvt);
+        diffSel.addEventListener("pointerdown", stopSelEvt);
+        diffSel.addEventListener("keydown", stopSelEvt);
+        diffSel.addEventListener("change", function (e) {
+          e.stopPropagation();
+          NET.setBotDiff(slotId, diffSel.value);
+        });
+        botCtrls.appendChild(diffSel);
+      }
+    } else {
+      var tag = document.createElement("span");
+      tag.className = "lobby-bot-hero-tag";
+      tag.textContent = botHeroArch ? botHeroLabel : "🎲 隨機";
+      botCtrls.appendChild(tag);
+      var diffTag = document.createElement("span");
+      diffTag.className = "lobby-bot-diff-tag";
+      diffTag.textContent = botDiffLabel;
+      botCtrls.appendChild(diffTag);
+    }
+    foot.appendChild(botCtrls);
+  } else if (canSwap) {
     var hint = document.createElement("span");
     hint.className = "lobby-swap-hint";
     hint.textContent = isEmpty ? (isSpec ? "點擊觀戰" : "點擊移動") : "點擊互換";
@@ -245,7 +315,7 @@ function renderOnlineRoom() {
         warnEl.textContent = isHost
           ? (counts.combatHumans === 0
               ? "⚖️ 全電腦觀戰局（" + counts.modeLabel + "）已就緒，點擊下方按鈕直接開戰觀察"
-              : "✅ 陣容已就緒（" + counts.modeLabel + "）· 點擊其他格子可換位／切換裁判，開戰時電腦將統一隨機抽角")
+              : "✅ 陣容已就緒（" + counts.modeLabel + "）· 可點擊換位／切換裁判，並為電腦預選角色或維持隨機")
           : "⏳ 等待房主開始選角（" + counts.modeLabel + "）· 點擊其他格子可換位／切換裁判";
         warnEl.className = "lobby-warn-bar is-ok";
       }

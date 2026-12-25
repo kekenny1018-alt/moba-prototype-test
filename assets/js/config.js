@@ -204,3 +204,11 @@ function calcAttackLock(atkSpd) {
 var ATK_CHASE_EXTRA = 180;     // 射程外延伸觸發追擊半徑（attackRange + 180px）
 var ATK_CHASE_LEASH = 270;     // 追擊中目標最大拉開容許距離（attackRange + 270px）
 var ATK_CHASE_MAX_DUR = 1.8;   // 單次點擊普攻最長追擊秒數（按住普攻時刷新）
+
+// v1.2 任務 5：AI 低魔、野怪收尾與團隊協同參數
+var AI_LOW_MANA_RATIO = 0.20;
+var AI_CLEAR_MIN_MANA_RATIO = 0.25;
+var AI_FOUNTAIN_EXIT_HP = 0.99;
+var AI_FOUNTAIN_EXIT_MP = 0.99;
+var AI_CAMP_COMMIT_HP = 0.50;
+var AI_DRAGON_FINISH_SEC = 1.0;

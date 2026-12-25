@@ -16,8 +16,32 @@ function aiSpendSkillPoints(h) {
     if (!spent) break;   // 點數留待升級（門檻未到）不硬點
   }
 }
+// v1.2 任務 5：巨龍之力光環同步（持有者範圍內己方小兵 maxHp/ad ×1.5，不疊加，進出維持血量百分比且 >=1 HP）
+function syncMinionEpicAura(m) {
+  if (!m || !m.alive || !G || !G.heroes) return;
+  if (typeof m.baseMaxHp !== "number" || m.baseMaxHp <= 0) m.baseMaxHp = m.maxHp;
+  if (typeof m.baseAd !== "number" || m.baseAd <= 0) m.baseAd = m.ad;
+  var auraR = (typeof EPIC_CONFIG !== "undefined" && EPIC_CONFIG.minionAuraRange) ? EPIC_CONFIG.minionAuraRange : 400;
+  var hpMul = (typeof EPIC_CONFIG !== "undefined" && EPIC_CONFIG.minionHpMul) ? EPIC_CONFIG.minionHpMul : 1.5;
+  var adMul = (typeof EPIC_CONFIG !== "undefined" && EPIC_CONFIG.minionAdMul) ? EPIC_CONFIG.minionAdMul : 1.5;
+  var shouldBuff = false;
+  for (var i = 0; i < G.heroes.length; i++) {
+    var hh = G.heroes[i];
+    if (hh && hh.alive && hh.team === m.team && G.time < (hh.epicBuffUntil || 0) && dist(m, hh) <= auraR) {
+      shouldBuff = true;
+      break;
+    }
+  }
+  if (shouldBuff === !!m.epicBuffed) return;
+  var ratio = m.maxHp > 0 ? clamp(m.hp / m.maxHp, 0, 1) : 1;
+  m.epicBuffed = shouldBuff;
+  m.maxHp = shouldBuff ? m.baseMaxHp * hpMul : m.baseMaxHp;
+  m.ad = shouldBuff ? m.baseAd * adMul : m.baseAd;
+  m.hp = clamp(Math.max(1, m.maxHp * ratio), 1, m.maxHp);
+}
 function updateMinion(m, dt) {
   if (!m.alive) return;
+  syncMinionEpicAura(m);
   m.atkCd -= dt; m.flash = Math.max(0, m.flash - dt);
   updatePoison(m);   // 任務二十六：中毒結算
   updateRedBurn(m);  // 任務五十三：紅 Buff 真傷灼燒結算
@@ -153,17 +177,251 @@ function getEnemyTowerThreat(h) {
   });
   return targeting || nearestTower || nearestNexus;
 }
-function pickAiEnemyHero(h) {
-  var best = null, bd = 1e9, fallback = null;
+function isTankOrSupport(h) {
+  return !!(h && (h.archetype === "tank" || h.archetype === "peach"));
+}
+function isEnemyVisibleToTeam(team, o) {
+  if (!o || !o.alive) return false;
+  if (typeof isKongFlying === "function" && isKongFlying(o)) return false;
+  if (typeof sheikIsStealthed === "function" && sheikIsStealthed(o)) return false;
+  if (typeof canTeamSee === "function" && !canTeamSee(team, o)) return false;
+  return true;
+}
+function getVisibleEnemiesNear(team, x, y, radius) {
+  var list = [];
+  if (!G || !G.heroes) return list;
+  for (var i = 0; i < G.heroes.length; i++) {
+    var o = G.heroes[i];
+    if (o.team === team || !isEnemyVisibleToTeam(team, o)) continue;
+    if (distXY(x, y, o.x, o.y) <= radius) list.push(o);
+  }
+  return list;
+}
+// v1.2 任務 5 微調：判斷目標是否位於「無己方小兵坦傷」的敵方防禦塔／主堡內（暫時不可靠近接戰）
+function isUnitUnderEmptyEnemyTower(team, u) {
+  if (!u || !G || !G.structures) return false;
+  for (var i = 0; i < G.structures.length; i++) {
+    var st = G.structures[i];
+    if (!st || !st.alive || st.team === team) continue;
+    var rng = structureRange(st);
+    if (distXY(u.x, u.y, st.x, st.y) > rng + 20) continue;
+    var hasTank = (G.minions || []).some(function (m) {
+      return m.alive && m.team === team && dist(m, st) <= rng + 30;
+    });
+    if (!hasTank) return true;
+  }
+  return false;
+}
+// v1.2 任務 5：交戰範圍內優先鎖定「當前血量絕對值最低」的可見敵方英雄（排除敵方泉水禁區與優先避開空塔內龜縮敵人）
+function pickAiEnemyHero(h, engageCap) {
+  var enemyTeam = enemyOf(h.team);
+  var enemyFountain = FOUNTAIN_POS[enemyTeam];
+  var rangeNow = heroStats(h).range;
+  var cap = engageCap || Math.max(rangeNow + 260, 500);
+  var bestSafeLow = null, bestSafeLowHp = 1e12, bestSafeLowD = 1e9;
+  var bestLow = null, bestLowHp = 1e12, bestLowD = 1e9;
+  var bestVis = null, bestVisD = 1e9;
+  var bestAny = null, bestAnyD = 1e9;
+  var fallback = null;
   for (var i = 0; i < G.heroes.length; i++) {
     var o = G.heroes[i];
     if (o.team === h.team) continue;
     if (!fallback) fallback = o;
     if (!o.alive) continue;
     var d = dist(h, o);
-    if (d < bd) { bd = d; best = o; }
+    if (d < bestAnyD) { bestAnyD = d; bestAny = o; }
+    if (!isEnemyVisibleToTeam(h.team, o)) continue;
+    if (d < bestVisD) { bestVisD = d; bestVis = o; }
+    if (d > cap) continue;
+    if (enemyFountain && distXY(o.x, o.y, enemyFountain.x, enemyFountain.y) < FOUNTAIN_BAN_R) continue;
+    if (!isUnitUnderEmptyEnemyTower(h.team, o)) {
+      if (o.hp < bestSafeLowHp - 1 || (Math.abs(o.hp - bestSafeLowHp) <= 1 && d < bestSafeLowD)) {
+        bestSafeLowHp = o.hp; bestSafeLowD = d; bestSafeLow = o;
+      }
+    }
+    if (o.hp < bestLowHp - 1 || (Math.abs(o.hp - bestLowHp) <= 1 && d < bestLowD)) {
+      bestLowHp = o.hp; bestLowD = d; bestLow = o;
+    }
   }
-  return best || fallback || h;
+  return bestSafeLow || bestLow || bestVis || bestAny || fallback || h;
+}
+// v1.2 任務 5：動態估算目前參與打龍的己方總 DPS（供 1 秒斬殺收尾判斷）
+function estimateDragonTeamDps(team, epicMon) {
+  if (!G || !G.heroes || !epicMon) return 0;
+  var totalDps = 0;
+  for (var i = 0; i < G.heroes.length; i++) {
+    var ah = G.heroes[i];
+    if (!ah || !ah.alive || ah.team !== team) continue;
+    var nearDragon = dist(ah, epicMon) <= 620 || (ah.ai && ah.ai.state === "jungle" && ah.ai.jungleTarget === epicMon);
+    if (!nearDragon) continue;
+    var st = heroStats(ah);
+    var aaDps = st.ad * (1 + (st.crit || 0) * ((st.critDmg || 1.55) - 1)) * (st.atkSpd || 1);
+    var skillDps = (st.ap * 0.45 + st.ad * 0.30) * (1 + (st.cdr || 0));
+    var epicMul = (G.time < (ah.epicBuffUntil || 0)) ? 1.20 : 1;
+    totalDps += (aaDps + skillDps) * epicMul * 0.90;
+  }
+  return totalDps;
+}
+// v1.2 任務 5：3v3 輕量級隊伍決策狀態（僅供電腦 AI 參考，絕不干擾真人玩家）
+function getTeamPlan(team) {
+  if (!G) return { mode: "push", claimedCamps: {} };
+  if (!G.aiTeamPlan) G.aiTeamPlan = { blue: null, red: null };
+  var prev = G.aiTeamPlan[team];
+  if (prev && G.time < prev.expiresAt) return prev;
+  var enemyTeam = enemyOf(team);
+  var pushSign = teamPushSign(team);
+  var allies = [], enemiesAlive = [], enemyTotal = 0;
+  for (var i = 0; i < G.heroes.length; i++) {
+    var hh = G.heroes[i];
+    if (!hh) continue;
+    if (hh.team === team) {
+      if (hh.alive) allies.push(hh);
+    } else {
+      enemyTotal++;
+      if (hh.alive) enemiesAlive.push(hh);
+    }
+  }
+  var claimedCamps = {};
+  for (var ci = 0; ci < allies.length; ci++) {
+    var ahc = allies[ci];
+    if (!ahc.isPlayer && ahc.ai && ahc.ai.state === "jungle" && ahc.ai.jungleTarget && ahc.ai.jungleTarget.id) {
+      claimedCamps[ahc.ai.jungleTarget.id] = ahc.heroId;
+    }
+  }
+  var plan = {
+    mode: "push",
+    dragonFocus: null,
+    focusTarget: null,
+    focusX: 0,
+    focusY: 0,
+    canFinishDragonIn1s: false,
+    claimedCamps: claimedCamps,
+    expiresAt: G.time + 0.25
+  };
+  var myTower = frontStructure(team);
+  var myTowerThreatened = !!(myTower && (G.minions || []).some(function (m) {
+    return m.alive && m.team === enemyTeam && dist(m, myTower) < 520;
+  }));
+  var enemyHalfDead = enemyTotal > 0 && (enemyTotal - enemiesAlive.length) > enemyTotal * 0.5;
+  var lanePushedPastMid = false;
+  for (var mi = 0; mi < (G.minions || []).length; mi++) {
+    var mn = G.minions[mi];
+    if (mn.alive && mn.team === team) {
+      if ((toLaneCoord(mn.x, mn.y).s - LANE.midS) * pushSign > 0) {
+        lanePushedPastMid = true;
+        break;
+      }
+    }
+  }
+  var epicMon = G.epicMonster;
+  if (epicMon && epicMon.alive && allies.length > 0) {
+    var allyNearDragon = allies.filter(function (a) {
+      return dist(a, epicMon) <= 620 || (a.ai && a.ai.state === "jungle" && a.ai.jungleTarget === epicMon);
+    });
+    var alreadyStarted = !!(
+      (prev && prev.mode === "dragon") ||
+      (epicMon.aggro && epicMon.aggro.team === team) ||
+      (epicMon.hp < epicMon.maxHp * 0.99 && allies.some(function (a) { return dist(a, epicMon) <= 360; }))
+    );
+    var healthyAllies = allies.filter(function (a) { return a.hp / Math.max(1, a.maxHp) >= 0.55 && a.level >= 4; });
+    var canStartDragon = (lanePushedPastMid || enemyHalfDead) && !myTowerThreatened &&
+      healthyAllies.length >= (allies.length >= 2 ? (enemyHalfDead ? 1 : 2) : 1);
+    if (alreadyStarted || canStartDragon) {
+      var finishSec = (typeof AI_DRAGON_FINISH_SEC === "number") ? AI_DRAGON_FINISH_SEC : 1.0;
+      var dps = estimateDragonTeamDps(team, epicMon);
+      var canFinishIn1s = dps * finishSec >= epicMon.hp;
+      plan.canFinishDragonIn1s = canFinishIn1s;
+      var intruders = getVisibleEnemiesNear(team, epicMon.x, epicMon.y, 520);
+      var fighters = allyNearDragon.length > 0 ? allyNearDragon : healthyAllies;
+      var avgAllyHp = fighters.length > 0
+        ? fighters.reduce(function (acc, a) { return acc + a.hp / Math.max(1, a.maxHp); }, 0) / fighters.length
+        : 0;
+      if (intruders.length === 0) {
+        if (!alreadyStarted || avgAllyHp >= 0.36 || canFinishIn1s) {
+          plan.mode = "dragon";
+          plan.dragonFocus = "finish";
+          plan.focusX = epicMon.x;
+          plan.focusY = epicMon.y;
+        }
+      } else if (canFinishIn1s && (avgAllyHp > 0.24 || fighters.some(function (a) { return a.hp / Math.max(1, a.maxHp) > 0.30; }))) {
+        plan.mode = "dragon";
+        plan.dragonFocus = "finish";
+        plan.focusX = epicMon.x;
+        plan.focusY = epicMon.y;
+      } else {
+        var avgEnemyHp = intruders.reduce(function (acc, e) { return acc + e.hp / Math.max(1, e.maxHp); }, 0) / intruders.length;
+        if (avgAllyHp >= 0.45 && (fighters.length >= intruders.length || avgAllyHp >= avgEnemyHp - 0.08)) {
+          plan.mode = "dragon";
+          plan.dragonFocus = "fight";
+          var lowIntr = intruders[0];
+          for (var ii = 1; ii < intruders.length; ii++) {
+            if (intruders[ii].hp < lowIntr.hp) lowIntr = intruders[ii];
+          }
+          plan.focusTarget = lowIntr;
+          plan.focusX = lowIntr.x;
+          plan.focusY = lowIntr.y;
+        } else if (epicMon.hp / Math.max(1, epicMon.maxHp) <= 0.30 && avgAllyHp >= 0.35) {
+          plan.mode = "dragon";
+          plan.dragonFocus = "finish";
+          plan.focusX = epicMon.x;
+          plan.focusY = epicMon.y;
+        }
+      }
+    }
+  }
+  // v1.2 任務 5 微調：前往吃龍途中（尚未於龍坑開打且非 1 秒斬殺），若同行隊友半路遭敵攔截則轉為團隊支援接戰
+  if (plan.mode === "dragon" && !plan.canFinishDragonIn1s && epicMon && epicMon.alive &&
+      (epicMon.hp >= epicMon.maxHp * 0.95 || !allies.some(function (a) { return dist(a, epicMon) <= 320; }))) {
+    for (var rci = 0; rci < allies.length; rci++) {
+      var ral = allies[rci];
+      if (dist(ral, epicMon) <= 300) continue;
+      var ralHit = (G.time - (ral.lastHeroDamagedAt || -99)) < 1.8;
+      var ralFoes = getVisibleEnemiesNear(team, ral.x, ral.y, ralHit ? 620 : 420).filter(function (e) {
+        return !isUnitUnderEmptyEnemyTower(team, e);
+      });
+      if (ralFoes.length > 0) {
+        var rBest = ralFoes[0];
+        for (var rfi = 1; rfi < ralFoes.length; rfi++) {
+          if (ralFoes[rfi].hp < rBest.hp) rBest = ralFoes[rfi];
+        }
+        plan.mode = "teamfight";
+        plan.dragonFocus = null;
+        plan.focusTarget = rBest;
+        plan.focusX = ral.x;
+        plan.focusY = ral.y;
+        break;
+      }
+    }
+  }
+  if (plan.mode === "push") {
+    var fightAnchor = null;
+    for (var fi = 0; fi < allies.length; fi++) {
+      var al = allies[fi];
+      var recentCombat = (G.time - (al.lastHeroDamagedAt || -99)) < 2.2;
+      var foesClose = getVisibleEnemiesNear(team, al.x, al.y, 440).filter(function (e) {
+        return recentCombat || !isUnitUnderEmptyEnemyTower(team, e);
+      });
+      if (recentCombat || foesClose.length > 0) {
+        var nearFoes = getVisibleEnemiesNear(team, al.x, al.y, 620).filter(function (e) {
+          return recentCombat || !isUnitUnderEmptyEnemyTower(team, e);
+        });
+        if (nearFoes.length > 0) {
+          fightAnchor = al;
+          var bestFocus = nearFoes[0];
+          for (var nfi = 1; nfi < nearFoes.length; nfi++) {
+            if (nearFoes[nfi].hp < bestFocus.hp) bestFocus = nearFoes[nfi];
+          }
+          plan.mode = "teamfight";
+          plan.focusTarget = bestFocus;
+          plan.focusX = fightAnchor.x;
+          plan.focusY = fightAnchor.y;
+          break;
+        }
+      }
+    }
+  }
+  G.aiTeamPlan[team] = plan;
+  return plan;
 }
 function findEnemyWarningThreat(h) {
   var enemyTeam = enemyOf(h.team);
@@ -171,80 +429,219 @@ function findEnemyWarningThreat(h) {
     var a = G.aoes[i];
     if (a.team !== enemyTeam || a.fired) continue;
     if ((a.kind === "meteor" || a.kind === "samusBomb" || a.kind === "lianggeQ") &&
-        distXY(a.x, a.y, h.x, h.y) <= (a.r || 95) + 18)
-      return { x: a.x, y: a.y, r: a.r || 95, isUlt: a.kind === "meteor" };
+        distXY(a.x, a.y, h.x, h.y) <= (a.r || 95) + 22)
+      return { x: a.x, y: a.y, r: a.r || 95, isUlt: a.kind === "meteor", isMajor: a.kind === "meteor" };
   }
   for (var j = 0; j < G.heroes.length; j++) {
     var o = G.heroes[j];
     if (!o.alive || o.team !== enemyTeam) continue;
-    if (o.kongLaunch && distXY(o.kongLaunch.targetX, o.kongLaunch.targetY, h.x, h.y) <= 185)
-      return { x: o.kongLaunch.targetX, y: o.kongLaunch.targetY, r: 170, isUlt: true };
+    if (o.kongLaunch && distXY(o.kongLaunch.targetX, o.kongLaunch.targetY, h.x, h.y) <= 195)
+      return { x: o.kongLaunch.targetX, y: o.kongLaunch.targetY, r: 175, isUlt: true, isMajor: true };
     if (o.kongWindup && distXY(o.kongWindup.ox, o.kongWindup.oy, h.x, h.y) <= (o.kongWindup.len || 136) + 28)
-      return { x: o.kongWindup.ox, y: o.kongWindup.oy, r: 120, isUlt: false };
+      return { x: o.kongWindup.ox, y: o.kongWindup.oy, r: 120, isUlt: false, isMajor: false };
     if (o.peachChannelR && dist(o, h) <= 275)
-      return { x: o.x, y: o.y, r: 260, isUlt: true };
+      return { x: o.x, y: o.y, r: 260, isUlt: true, isMajor: true };
     if (o.meleeRWindup && dist(o, h) <= (o.meleeRWindup.radius || 190) + 28)
-      return { x: o.x, y: o.y, r: (o.meleeRWindup.radius || 190), isUlt: true };
+      return { x: o.x, y: o.y, r: (o.meleeRWindup.radius || 190), isUlt: true, isMajor: true };
     if (o.brickEWindup && distXY(o.brickEWindup.x, o.brickEWindup.y, h.x, h.y) <= (o.brickEWindup.r || 90) + 24)
-      return { x: o.brickEWindup.x, y: o.brickEWindup.y, r: (o.brickEWindup.r || 90) + 12, isUlt: false };
+      return { x: o.brickEWindup.x, y: o.brickEWindup.y, r: (o.brickEWindup.r || 90) + 12, isUlt: false, isMajor: false };
     if (o.brickRChannel && dist(o, h) <= (o.brickRChannel.r || 175) + 24 &&
         Math.abs(angDiff(safeAngleTo(o, h, o.brickRChannel.angle), o.brickRChannel.angle)) <= (o.brickRChannel.halfArc || Math.PI / 6) + 0.2)
-      return { x: o.x, y: o.y, r: (o.brickRChannel.r || 175), isUlt: true };
+      return { x: o.x, y: o.y, r: (o.brickRChannel.r || 175), isUlt: true, isMajor: true };
     if (o.yoneRWindup) {
       var yw = o.yoneRWindup, yCos = Math.cos(yw.angle), ySin = Math.sin(yw.angle);
       var ydx = h.x - yw.ox, ydy = h.y - yw.oy;
       var yProj = ydx * yCos + ydy * ySin;
       var yPerp = Math.abs(-ydx * ySin + ydy * yCos);
       if (yProj >= -20 && yProj <= yw.len + 30 && yPerp <= yw.halfW + 45)
-        return { x: yw.ox + yCos * clamp(yProj, 0, yw.len), y: yw.oy + ySin * clamp(yProj, 0, yw.len), r: yw.halfW + 50, isUlt: true };
+        return { x: yw.ox + yCos * clamp(yProj, 0, yw.len), y: yw.oy + ySin * clamp(yProj, 0, yw.len), r: yw.halfW + 50, isUlt: true, isMajor: true };
     }
     if (o.foxSquadron && o.foxSquadron.waves < 15) {
       var sq = o.foxSquadron, seg = sq.segments[sq.waves];
       var midD = (seg[0] + seg[1]) * 0.5;
       var sx = sq.ox + Math.cos(sq.angle) * midD, sy = sq.oy + Math.sin(sq.angle) * midD;
       if (distXY(sx, sy, h.x, h.y) <= sq.halfW + 65)
-        return { x: sx, y: sy, r: sq.halfW + 50, isUlt: true };
+        return { x: sx, y: sy, r: sq.halfW + 50, isUlt: true, isMajor: true };
+    }
+    if (o.samusBeam) {
+      var sbAng = o.samusBeam.angle || 0, sbCos = Math.cos(sbAng), sbSin = Math.sin(sbAng);
+      var sbdx = h.x - o.x, sbdy = h.y - o.y;
+      var sbProj = sbdx * sbCos + sbdy * sbSin;
+      var sbPerp = Math.abs(-sbdx * sbSin + sbdy * sbCos);
+      if (sbProj > 0 && sbProj <= 450 && sbPerp <= 58)
+        return { x: o.x + sbCos * sbProj, y: o.y + sbSin * sbProj, r: 72, isUlt: true, isMajor: true };
     }
   }
   return null;
 }
-/* v1.1-f：史詩野坑口導航繞牆輔助（確保從背面或側翼也能從坑口進坑打遠古巨龍，不撞 C 字岩壁） */
+// v1.2 任務 5：敵方非必中技能投射物軌跡預測閃避（不含普攻／塔／小兵必中彈）
+function findIncomingSkillshotThreat(h) {
+  if (!G || !G.projectiles) return null;
+  var enemyTeam = enemyOf(h.team);
+  var best = null, bestT = 1e9;
+  for (var i = 0; i < G.projectiles.length; i++) {
+    var p = G.projectiles[i];
+    if (!p || p.team !== enemyTeam || p.target) continue;
+    if (p.kind === "basic" || p.kind === "tower" || p.kind === "caster") continue;
+    var vx = p.vx, vy = p.vy;
+    if (typeof vx !== "number" || typeof vy !== "number") {
+      if (typeof p.angle === "number" && typeof p.speed === "number") {
+        vx = Math.cos(p.angle) * p.speed;
+        vy = Math.sin(p.angle) * p.speed;
+      } else continue;
+    }
+    var spd2 = vx * vx + vy * vy;
+    if (spd2 < 100) continue;
+    var rx = h.x - p.x, ry = h.y - p.y;
+    var tHit = (rx * vx + ry * vy) / spd2;
+    if (tHit < 0.02 || tHit > 0.75) continue;
+    var cx = p.x + vx * tHit, cy = p.y + vy * tHit;
+    var dx = h.x - cx, dy = h.y - cy;
+    var perp = Math.sqrt(dx * dx + dy * dy);
+    var dangerR = (p.radius || 14) + (h.r || 20) + 18;
+    if (perp > dangerR) continue;
+    if (tHit < bestT) {
+      bestT = tHit;
+      var pAng = Math.atan2(vy, vx);
+      var cross = vx * ry - vy * rx;
+      var side = cross >= 0 ? 1 : -1;
+      var dodgeAng = pAng + side * Math.PI * 0.5;
+      var isMajorProj = (p.kind === "brickHook" || p.kind === "samusQ" || p.kind === "lianggeW" || p.kind === "samusMissile");
+      best = { x: cx, y: cy, r: dangerR + 42, dodgeAngle: dodgeAng, isProjectile: true, isUlt: false, isMajor: isMajorProj };
+    }
+  }
+  return best;
+}
+/* v1.2 任務 5 補強：全狀態雙向史詩野坑導航（精準幾何線段×岩壁圓判定，
+   涵蓋 retreat / heal / chase / push / jungle / towerRetreat，坑內外出入皆繞經開口） */
+function segmentHitsPitWall(x1, y1, x2, y2, pit, unitR) {
+  if (typeof TERRAIN_WALLS === "undefined" || !TERRAIN_WALLS || !TERRAIN_WALLS.length) return false;
+  var dx = x2 - x1, dy = y2 - y1;
+  var len2 = dx * dx + dy * dy;
+  var pad = (typeof unitR === "number" ? unitR : 24) + 6;
+  for (var i = 0; i < TERRAIN_WALLS.length; i++) {
+    var w = TERRAIN_WALLS[i];
+    if (!w || w.pitId !== pit.id) continue;
+    var t = len2 > 0.001 ? clamp(((w.x - x1) * dx + (w.y - y1) * dy) / len2, 0, 1) : 0;
+    var px = x1 + dx * t, py = y1 + dy * t;
+    var rr = (w.r || 30) + pad;
+    var ex = w.x - px, ey = w.y - py;
+    if (ex * ex + ey * ey < rr * rr) return true;
+  }
+  return false;
+}
+function getEpicPitMouthPoint(pit, extraR) {
+  var r = pit.wallArcR + pit.wallThickR + (typeof extraR === "number" ? extraR : 62);
+  return {
+    x: clamp(pit.x + Math.cos(pit.mouthAngle) * r, 70, WORLD.w - 70),
+    y: clamp(pit.y + Math.sin(pit.mouthAngle) * r, 80, WORLD.h - 80)
+  };
+}
 function steerAroundEpicPit(h, tx, ty) {
   if (typeof EPIC_PITS === "undefined" || !EPIC_PITS || !EPIC_PITS.length) {
     return { x: tx, y: ty };
   }
+  var ur = (h && h.r) ? h.r : 24;
   for (var i = 0; i < EPIC_PITS.length; i++) {
     var pit = EPIC_PITS[i];
-    if (distXY(tx, ty, pit.x, pit.y) >= pit.wallArcR + pit.wallThickR + 20) continue;
-    var heroDist = distXY(h.x, h.y, pit.x, pit.y);
+    if (!segmentHitsPitWall(h.x, h.y, tx, ty, pit, ur)) continue;
+    var heroD = distXY(h.x, h.y, pit.x, pit.y);
+    var tgtD = distXY(tx, ty, pit.x, pit.y);
     var heroAng = Math.atan2(h.y - pit.y, h.x - pit.x);
-    var diff = angDiff(heroAng, pit.mouthAngle);
-    if (heroDist < pit.pitR - 12 || Math.abs(diff) < 0.85) {
-      return { x: tx, y: ty };
+    var mouthOut = getEpicPitMouthPoint(pit, 62);
+    // 情況 A：AI 位於坑內或貼近內壁 → 先出坑口
+    if (heroD < pit.wallArcR + 10) {
+      if (segmentHitsPitWall(h.x, h.y, mouthOut.x, mouthOut.y, pit, ur)) {
+        return {
+          x: clamp(pit.x + Math.cos(pit.mouthAngle) * 58, 70, WORLD.w - 70),
+          y: clamp(pit.y + Math.sin(pit.mouthAngle) * 58, 80, WORLD.h - 80)
+        };
+      }
+      return mouthOut;
     }
-    if (Math.abs(diff) > 1.75) {
-      var sideSign = diff >= 0 ? 1 : -1;
-      var sideAng = pit.mouthAngle + sideSign * 1.15;
-      var sideR = pit.wallArcR + pit.wallThickR + 62;
-      return {
-        x: clamp(pit.x + Math.cos(sideAng) * sideR, 70, WORLD.w - 70),
-        y: clamp(pit.y + Math.sin(sideAng) * sideR, 80, WORLD.h - 80)
-      };
+    // 情況 B1：AI 在坑外、目標在坑內 → 從側翼繞至坑口進入
+    if (tgtD < pit.wallArcR + 14) {
+      var diff = angDiff(heroAng, pit.mouthAngle);
+      if (Math.abs(diff) > 1.70) {
+        var sideSign = diff >= 0 ? 1 : -1;
+        var sideAng = pit.mouthAngle + sideSign * 1.12;
+        var sideR = pit.wallArcR + pit.wallThickR + 68;
+        return {
+          x: clamp(pit.x + Math.cos(sideAng) * sideR, 70, WORLD.w - 70),
+          y: clamp(pit.y + Math.sin(sideAng) * sideR, 80, WORLD.h - 80)
+        };
+      }
+      return getEpicPitMouthPoint(pit, 54);
     }
-    var mouthR = pit.wallArcR + pit.wallThickR + 52;
+    // 情況 B2：AI 與目標皆在坑外、直線切過岩壁 → 沿近側切線繞過
+    var tgtAng = Math.atan2(ty - pit.y, tx - pit.x);
+    var stepSign = angDiff(tgtAng, heroAng) >= 0 ? 1 : -1;
+    var tangAng = heroAng + stepSign * 0.78;
+    var tangR = pit.wallArcR + pit.wallThickR + 70;
     return {
-      x: clamp(pit.x + Math.cos(pit.mouthAngle) * mouthR, 70, WORLD.w - 70),
-      y: clamp(pit.y + Math.sin(pit.mouthAngle) * mouthR, 80, WORLD.h - 80)
+      x: clamp(pit.x + Math.cos(tangAng) * tangR, 70, WORLD.w - 70),
+      y: clamp(pit.y + Math.sin(tangAng) * tangR, 80, WORLD.h - 80)
     };
   }
   return { x: tx, y: ty };
 }
 
+// v1.2 任務 5 微調：動態塔間巡邏走廊（基準距離＝雙方初始外塔前緣間距，外塔倒後跟隨前推）
+function getLanePatrolBounds(h, foeTower) {
+  var safePad = 75;
+  var ownSign = teamOwnSign(h.team);
+  var pushSign = teamPushSign(h.team);
+  var enemyTeam = enemyOf(h.team);
+  var myOuterS = h.team === "blue" ? 1270 : (LANE.len - 1270);
+  var foeOuterS = h.team === "blue" ? (LANE.len - 1270) : 1270;
+  var foeOuterAlive = false;
+  if (G && G.structures) {
+    for (var i = 0; i < G.structures.length; i++) {
+      var st = G.structures[i];
+      if (!st || st.kind !== "tower" || st.order !== 0) continue;
+      var ss = toLaneCoord(st.x, st.y).s;
+      if (st.team === h.team) myOuterS = ss;
+      else if (st.team === enemyTeam) { foeOuterS = ss; foeOuterAlive = !!st.alive; }
+    }
+  }
+  var myOuterFrontS = myOuterS + pushSign * (TOWER_RANGE + safePad);
+  var foeOuterFrontS = foeOuterS + ownSign * (TOWER_RANGE + safePad);
+  var basePatrolSpan = Math.max(260, Math.abs(foeOuterFrontS - myOuterFrontS));
+  var frontS = (foeTower && foeTower.alive)
+    ? (toLaneCoord(foeTower.x, foeTower.y).s + ownSign * (structureRange(foeTower) + safePad))
+    : (LANE.midS + pushSign * 420);
+  var backS = foeOuterAlive ? myOuterFrontS : (frontS + ownSign * (basePatrolSpan * 0.5));
+  if (h.team === "blue") {
+    backS = clamp(backS, 360, frontS - 120);
+  } else {
+    backS = clamp(backS, frontS + 120, LANE.len - 360);
+  }
+  return { frontS: frontS, backS: backS, basePatrolSpan: basePatrolSpan };
+}
+// v1.2 任務 5 微調：取得可於塔外安全清兵的非大招長手技能射程（排除 R、位移與純自我增益）
+function getSkillSafeClearRange(h, key) {
+  if (!h || key === "r") return 0;
+  var def = skillDef(h, key);
+  if (!def || def.aim === "dash" || def.aim === "self") return 0;
+  var pair = h.archetype + ":" + key;
+  if (pair === "kong:w" || pair === "peach:w" || pair === "samus:w" || pair === "fox:w" ||
+      pair === "sheik:w" || pair === "melee:e" || pair === "assassin:e" || pair === "ranged:e") return 0;
+  var reach = def.castRange ? (def.castRange + (def.aimRadius || 0) * 0.5) : (def.aimLength || 0);
+  return reach >= 200 ? reach : 0;
+}
+function getAiDiff(h) {
+  if (h && typeof h.aiDiff === "string" && DIFFS[h.aiDiff]) return DIFFS[h.aiDiff];
+  if (typeof G !== "undefined" && G) {
+    if (G.diff) return G.diff;
+    if (G.diffKey && DIFFS[G.diffKey]) return DIFFS[G.diffKey];
+  }
+  return DIFFS.normal;
+}
 function updateAI(h, dt) {
   if (!h.alive) return;
   if ((h.skillPoints || 0) > 0) aiSpendSkillPoints(h);   // 任務二十：有點先點（未學技能 castSkill 亦會擋）
   var ai = h.ai, foe = pickAiEnemyHero(h), enemyTeam = enemyOf(h.team);
-  var diff = G.diff || DIFFS.normal;
+  var diff = getAiDiff(h);
   /* 任務三十四 AI 隱匿應對：玩家希克煙內隱匿時，AI 不取得精確座標，
      只用隱匿前最後已知位置移動/範圍技覆蓋，不貼身普攻精確鎖定。
      knownFoe 在可見時即敵方英雄本體座標、隱匿時凍結為 lastKnown。 */
@@ -259,19 +656,28 @@ function updateAI(h, dt) {
     x: foeStealthed && isFinite(ai.lastKnownX) ? ai.lastKnownX : foe.x,
     y: foeStealthed && isFinite(ai.lastKnownY) ? ai.lastKnownY : foe.y
   };
-  // 任務十 AI 森喜鋼：Q 短蓄力約 0.4s 自動放開（任何路徑開始蓄力皆由此收尾，
-  // 避免打野/清波 castSkill('q') 後無人放開而永久鎖移動）
+  // v1.2 任務 5 收尾：森喜鋼 Q 蓄滿即放；遭遇近距敵人或塔威脅時立即釋放轉交戰
   if (h.archetype === "kong" && h.kongChargingQ) {
-    if (!ai.kongReleaseAt) ai.kongReleaseAt = G.time + 0.4;
-    if (G.time >= ai.kongReleaseAt) { kongReleaseCharge(h); ai.kongReleaseAt = 0; }
+    var kFull = (h.kongChargeTime || 0) >= (h.kongMaxCharge || 1.4) - 0.02;
+    var kCloseThreat = getVisibleEnemiesNear(h.team, h.x, h.y, 230).length > 0;
+    if (kFull || (kCloseThreat && (h.kongChargeTime || 0) >= 0.25) ||
+        (ai.kongReleaseAt && G.time >= ai.kongReleaseAt)) {
+      kongReleaseCharge(h);
+      ai.kongReleaseAt = 0;
+    }
   }
-  // 任務二十八 AI 薩姆斯（四十六讀 diff.samusCharge）：Q 蓄能後朝目標放開
+  // v1.2 任務 5 收尾：薩姆斯 Q 邊走邊蓄滿，滿蓄見敵即放、貼臉威脅立即釋放反打
   if (h.archetype === "samus" && h.samusChargingQ) {
-    if (!ai.samusReleaseAt) ai.samusReleaseAt = G.time + (diff.samusCharge || 0.75);
-    if (G.time >= ai.samusReleaseAt) {
-      var relAng = (foe.alive && dist(h, knownFoe) <= 440)
-        ? Math.atan2(knownFoe.y - h.y, knownFoe.x - h.x) +
-          (aiRand() * 2 - 1) * (diff.aimErr || 0.15)
+    var sFull = (h.samusChargeTime || 0) >= (h.samusMaxCharge || 1.25) - 0.02;
+    var sCloseFoes = getVisibleEnemiesNear(h.team, h.x, h.y, 200);
+    var sInRangeFoe = !!(foe && foe.alive && !foeStealthed && dist(h, knownFoe) <= 435);
+    var shouldReleaseSamus = (sCloseFoes.length > 0) || (sFull && sInRangeFoe) ||
+      (sFull && (h.samusHoldTime || 0) >= 2.2) ||
+      (ai.samusReleaseAt && G.time >= ai.samusReleaseAt);
+    if (shouldReleaseSamus) {
+      var sAimTarget = sCloseFoes.length > 0 ? sCloseFoes[0] : (sInRangeFoe ? knownFoe : null);
+      var relAng = sAimTarget
+        ? Math.atan2(sAimTarget.y - h.y, sAimTarget.x - h.x) + (aiRand() * 2 - 1) * (diff.aimErr || 0.15)
         : null;
       samusReleaseCharge(h, relAng);
       ai.samusReleaseAt = 0;
@@ -291,6 +697,30 @@ function updateAI(h, dt) {
   if (h.meleeRWindup || h.yoneRWindup || h.brickEWindup || h.brickRChannel || h.brickHookActive || (h.castLockTimer || 0) > 0) { h.moving = false; return; }   // 任務六十五/六十六/六十七/六十八：前搖/引導/出鉤與施法硬直鎖移動
   ai.think -= dt;
   var hpRatio = h.hp / h.maxHp;
+  var mpRatio = h.maxMp > 0 ? h.mp / h.maxMp : 1;
+  var lowManaThresh = (typeof AI_LOW_MANA_RATIO === "number") ? AI_LOW_MANA_RATIO : 0.20;
+  var clearManaThresh = (typeof AI_CLEAR_MIN_MANA_RATIO === "number") ? AI_CLEAR_MIN_MANA_RATIO : 0.25;
+  var exitHp = (typeof AI_FOUNTAIN_EXIT_HP === "number") ? AI_FOUNTAIN_EXIT_HP : 0.99;
+  var exitMp = (typeof AI_FOUNTAIN_EXIT_MP === "number") ? AI_FOUNTAIN_EXIT_MP : 0.99;
+  var campCommitHp = (typeof AI_CAMP_COMMIT_HP === "number") ? AI_CAMP_COMMIT_HP : 0.50;
+  var teamPlan = getTeamPlan(h.team);
+  if (teamPlan.mode === "teamfight" && teamPlan.focusTarget && teamPlan.focusTarget.alive &&
+      dist(h, teamPlan.focusTarget) <= 780) {
+    foe = teamPlan.focusTarget;
+    foeStealthed = !isEnemyVisibleToTeam(h.team, foe);
+    if (!foeStealthed) {
+      ai.lastKnownX = foe.x; ai.lastKnownY = foe.y; ai.lastKnownAt = G.time;
+      knownFoe = { x: foe.x, y: foe.y };
+    }
+  } else if (teamPlan.mode === "dragon" && teamPlan.dragonFocus === "fight" &&
+      teamPlan.focusTarget && teamPlan.focusTarget.alive && dist(h, teamPlan.focusTarget) <= 780) {
+    foe = teamPlan.focusTarget;
+    foeStealthed = !isEnemyVisibleToTeam(h.team, foe);
+    if (!foeStealthed) {
+      ai.lastKnownX = foe.x; ai.lastKnownY = foe.y; ai.lastKnownAt = G.time;
+      knownFoe = { x: foe.x, y: foe.y };
+    }
+  }
   var myNexus = nexusOf(h.team);
   var myFountain = FOUNTAIN_POS[h.team], enemyFountain = FOUNTAIN_POS[enemyTeam];
   var myTower = frontStructure(h.team);
@@ -334,8 +764,26 @@ function updateAI(h, dt) {
     !(threat && threat.isTargetingMe);
   var execIntent = !foeStealthed && !foeInFountainBan && foe.alive && pHpRatio < execP &&
     hpRatio > execMe && (!underEmptyTower || canDiveKill);
-  // 最高優先：只要被塔鎖定或無兵在塔圈內且非確定進塔強殺，一律撤離塔圈
-  var towerRetreat = !!(threat && (threat.isTargetingMe || underEmptyTower) && !canDiveKill);
+  // v1.2 任務 5 微調：兵進塔＋人數優勢時允許進塔開打（叠傷 >= 2 或血量不健康仍須拉出重置仇恨）
+  var towerStackTooHigh = !!(threat && threat.tower.stackTarget === h && threat.tower.stackCount >= 2);
+  var diveTowerRef = (foeTower && foeTower.alive && !structureInvulnerable(foeTower)) ? foeTower : null;
+  var diveMinionsUnder = !!(diveTowerRef && G.minions.some(function (m) {
+    return m.alive && m.team === h.team && dist(m, diveTowerRef) <= structureRange(diveTowerRef) + 30;
+  }));
+  var diveAlliesAtTower = diveMinionsUnder ? G.heroes.filter(function (al) {
+    return al && al.alive && al.team === h.team &&
+      al.hp / Math.max(1, al.maxHp) > retreatAt &&
+      dist(al, diveTowerRef) <= structureRange(diveTowerRef) + 260;
+  }).length : 0;
+  var diveEnemiesAtTower = diveMinionsUnder ? getVisibleEnemiesNear(h.team, diveTowerRef.x, diveTowerRef.y, structureRange(diveTowerRef) + 220).length : 0;
+  var hasTowerDiveAdvantage = !!(diveMinionsUnder && diveEnemiesAtTower > 0 &&
+    diveAlliesAtTower > diveEnemiesAtTower &&
+    hpRatio > Math.max(retreatAt + 0.08, 0.45) && !towerStackTooHigh);
+  // 最高優先：只要被塔鎖定或無兵在塔圈內且非確定強殺/人數優勢越塔，一律撤離塔圈
+  var towerRetreat = !!(threat && (
+    underEmptyTower ? !canDiveKill :
+    (threat.isTargetingMe && !canDiveKill && !(hasTowerDiveAdvantage && !towerStackTooHigh && hpRatio > Math.max(retreatAt + 0.08, 0.48)))
+  ));
   var noHeroAggro = foeInFountainBan || towerRetreat || !!(threat &&
     threat.dist < threat.range + 10 && !threat.hasMinionTank && !canDiveKill);
   /* 任務二十四 AI 三鍵（每幀判定，依難度控制躲招與閃現）：
@@ -363,10 +811,13 @@ function updateAI(h, dt) {
         distXY(h.x, h.y, myFountain.x, myFountain.y) > FOUNTAIN_R &&
         ((!foe.alive || distToPlayer > 300) || G.time - h.lastHeroDamagedAt > 4))
       castRecovery(h);
-    if (hpRatio < 0.35 && G.time >= (ai.recallRetryAt || 0) &&
+    var enemiesNearRecall = getVisibleEnemiesNear(h.team, h.x, h.y, 520);
+    var wantLowManaRecall = mpRatio < lowManaThresh && !confirmedKill &&
+      !(teamPlan.mode === "dragon" && teamPlan.dragonFocus === "finish" && teamPlan.canFinishDragonIn1s);
+    if ((hpRatio < 0.35 || wantLowManaRecall) && G.time >= (ai.recallRetryAt || 0) &&
         distXY(h.x, h.y, myFountain.x, myFountain.y) > 650 &&
         !(threat && threat.inRange) && !towerRetreat &&
-        (!foe.alive || distToPlayer > 520) &&
+        enemiesNearRecall.length === 0 &&
         !G.minions.some(function (m) {
           return m.alive && m.team !== h.team && dist(m, h) <= 260;
         }) &&
@@ -376,38 +827,35 @@ function updateAI(h, dt) {
       if (castRecall(h)) { h.moving = false; return; }
     }
   }
-  /* 任務九：無兵線退回目標——己方最前線存活小兵附近（後方 72px 清線站位）；
-     無小兵退回前線塔後安全區（主堡則退其後方），不再卡在敵塔邊緣。 */
+  /* v1.2 任務 5 補強：退回敵方防禦塔射程外的安全距離（不回頭貼著遠方己方小兵排隊） */
   var waveFallback = function () {
-    var front = null, frontS = 0;
-    G.minions.forEach(function (m) {
-      if (!m.alive || m.team !== h.team) return;
-      var ms = toLaneCoord(m.x, m.y).s;
-      if (!front || (pushSign > 0 ? ms > frontS : ms < frontS)) { front = m; frontS = ms; }
-    });
-    if (front) return lanePoint(frontS + ownSign * 72, ai.strafeDir * 28);
+    if (foeTower && foeTower.alive) {
+      return lanePoint(toLaneCoord(foeTower.x, foeTower.y).s +
+        ownSign * (structureRange(foeTower) + 82), ai.strafeDir * 28);
+    }
     if (myTower) return lanePoint(toLaneCoord(myTower.x, myTower.y).s +
-      ownSign * (myTower.kind === "nexus" ? -140 : 150), 0);
-    return lanePoint(LANE.midS + ownSign * 80, 0);
+      ownSign * (myTower.kind === "nexus" ? -140 : 120), 0);
+    return lanePoint(LANE.midS + ownSign * 60, 0);
   };
 
-  /* 防卡死偵測 */
+  /* 防卡死偵測（在史詩龍坑周邊時，連 retreat / chase 也啟用偵測） */
   var movedDist = distXY(h.x, h.y, ai.lastX, ai.lastY);
   var wantMove = distXY(h.x, h.y, ai.tx, ai.ty) > 35;
   var atOwnFountain = distXY(h.x, h.y, myFountain.x, myFountain.y) <= FOUNTAIN_R + 30;
   var hasTargetInRange = !!nearestEnemyUnit(h, aiRange + 30, true);
   var trading = foe.alive && distToPlayer <= aiRange + 40;
-  if (wantMove && !atOwnFountain && ai.state !== "heal" && ai.state !== "retreat" &&
-      !towerRetreat && !trading && !kongLocked(h) &&
-      G.time >= (h.attackLockUntil || 0) &&
-      !hasTargetInRange && G.time >= ai.unstuckUntil) {
+  var nearPitNow = (typeof isNearEpicPit === "function") && isNearEpicPit(h.x, h.y, 48);
+  var canStuckCheck = wantMove && !atOwnFountain && !towerRetreat && !kongLocked(h) &&
+    G.time >= (h.attackLockUntil || 0) && G.time >= ai.unstuckUntil &&
+    (nearPitNow || (ai.state !== "heal" && ai.state !== "retreat" && !trading && !hasTargetInRange));
+  if (canStuckCheck) {
     if (movedDist < 6 * dt) ai.stuckT += dt; else ai.stuckT = 0;
-    if (ai.stuckT >= 0.90) {
+    if (ai.stuckT >= (nearPitNow ? 0.45 : 0.90)) {
       ai.stuckT = 0;
       ai.unstuckUntil = G.time + 0.55;
       ai.unstuckDirY = toLaneCoord(h.x, h.y).d < 0 ? -1 : 1;
     }
-  } else if (!wantMove || hasTargetInRange) ai.stuckT = 0;
+  } else if (!wantMove || (hasTargetInRange && !nearPitNow)) ai.stuckT = 0;
   var edgeDist = foeTower ? dist(h, foeTower) : 1e9;
   var edgeRange = foeTower ? structureRange(foeTower) : TOWER_RANGE;
   if (ai.state === "push" && !towerRetreat && !canDiveKill && !kongLocked(h) &&
@@ -463,9 +911,48 @@ function updateAI(h, dt) {
     var nearFoeTowerPush = foeTowerAlive && dist(h, foeTower) < 680 && allyWaveNearFoeTower;
     var waveClearedAndSafe = !enemyMinionsNearMyTower && !laneWaveNearMe && !hasPushPriority && !nearFoeTowerPush;
 
-    // 狀態機（嚴格依 4 層優先級 + 0.35s stateLockUntil 保護）
+    // v1.2 任務 5：每幀即時閃避大型警示招與敵方技能投射物
+    var rtWarn = findEnemyWarningThreat(h) || findIncomingSkillshotThreat(h);
+    if (rtWarn && !towerRetreat && !kongLocked(h) && !h.kongChargingQ && !h.samusChargingQ &&
+        G.time >= (ai.dodgeCheckAt || 0)) {
+      ai.dodgeCheckAt = G.time + (rtWarn.isMajor ? 0.30 : 0.55);
+      var dodgeProb = rtWarn.isMajor
+        ? Math.max(0.75, Math.min(0.98, (diff.dodgeChance || 0) + 0.65))
+        : (diff.dodgeChance || 0);
+      if (aiRand() < dodgeProb) {
+        var dodgeAngRt = (typeof rtWarn.dodgeAngle === "number")
+          ? rtWarn.dodgeAngle
+          : Math.atan2(h.y - rtWarn.y, h.x - rtWarn.x);
+        var escKeyRt = (arch === "kong" || arch === "samus" || arch === "fox" || arch === "sheik" || arch === "tank") ? "w" : "e";
+        if (arch === "assassin" && h.yoneE) {
+          tryAiCast("e", { angle: dodgeAngRt, x: h.x, y: h.y });
+        } else if (arch !== "mage" && (diff.dashDodge || rtWarn.isMajor) && h.cds[escKeyRt] <= 0 && h.mp >= skillDef(h, escKeyRt).mana) {
+          tryAiCast(escKeyRt, { angle: dodgeAngRt, x: h.x, y: h.y });
+        } else {
+          ai.dodgeTx = clamp(h.x + Math.cos(dodgeAngRt) * Math.max(92, rtWarn.r || 92), 120, WORLD.w - 120);
+          ai.dodgeTy = clamp(h.y + Math.sin(dodgeAngRt) * Math.max(92, rtWarn.r || 92), 90, WORLD.h - 90);
+          ai.dodgeMoveUntil = G.time + 0.32;
+        }
+      }
+    }
+    var nearEnemies520 = getVisibleEnemiesNear(h.team, h.x, h.y, 520).filter(function (e) {
+      return !isUnitUnderEmptyEnemyTower(h.team, e);
+    });
+    var travelBlockedByCombat = G.time < (ai.travelBreakUntil || 0) ||
+      ((ai.travelBreakUntil || 0) > 0 && (G.time - ai.travelBreakUntil) < 3.0 && nearEnemies520.length > 0);
+    var interceptRange = Math.max(420, aiRange + 40);
+    var interceptFoesNow = getVisibleEnemiesNear(h.team, h.x, h.y, interceptRange).filter(function (e) {
+      return !isUnitUnderEmptyEnemyTower(h.team, e);
+    });
+    var hitEnRouteNow = (G.time - (h.lastHeroDamagedAt || -99)) < 1.5 && nearEnemies520.length > 0;
+    var alliesNearMeCount = G.heroes.filter(function (al) {
+      return al && al.alive && al.team === h.team && dist(al, h) <= 580;
+    }).length;
+    var dragonFinishClose = !!(teamPlan.mode === "dragon" && teamPlan.dragonFocus === "finish" &&
+      teamPlan.canFinishDragonIn1s && G.epicMonster && dist(h, G.epicMonster) <= 420);
+    // 狀態機（嚴格依 4 層優先級 + v1.2 任務 5 團隊協同／低魔／50% 野怪收尾／趕路遇敵攔截／滿血滿魔出泉水）
     if (ai.state === "retreat" || ai.state === "heal") {
-      if (hpRatio > 0.85) { ai.state = "push"; ai.stateLockUntil = G.time + 0.35; }
+      if (hpRatio >= exitHp && mpRatio >= exitMp) { ai.state = "push"; ai.stateLockUntil = G.time + 0.35; }
     } else if ((hpRatio < retreatAt && !confirmedKill) || (stackDanger && hpRatio < 0.78)) {
       // 優先級 2：自身危險殘血撤退（繞過 stateLockUntil）
       ai.state = "retreat";
@@ -479,6 +966,38 @@ function updateAI(h, dt) {
       if (arch !== "assassin" && arch !== "ranged" && arch !== "kong" && arch !== "peach" && arch !== "samus" && arch !== "fox" && arch !== "sheik" && arch !== "mage" && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana &&
           ((foe.alive && dist(h, knownFoe) < 230) || nearestEnemyUnit(h, 200, false) || arch === "tank"))
         tryAiCast("w", { angle: Math.atan2(knownFoe.y - h.y, knownFoe.x - h.x), x: knownFoe.x, y: knownFoe.y });
+    } else if (mpRatio < lowManaThresh && !confirmedKill &&
+               !(teamPlan.mode === "dragon" && teamPlan.dragonFocus === "finish" && teamPlan.canFinishDragonIn1s)) {
+      var ownBlueMon = null;
+      if (!isTankOrSupport(h) && !travelBlockedByCombat && hpRatio >= 0.52 && h.level >= 3) {
+        (G.monsters || []).forEach(function (candB) {
+          if (!candB || !candB.alive || candB.isEpic || candB.side !== h.team || candB.campType !== "blue") return;
+          if (getVisibleEnemiesNear(h.team, candB.x, candB.y, 440).length === 0) ownBlueMon = candB;
+        });
+      }
+      if (ownBlueMon) {
+        ai.state = "jungle";
+        ai.jungleTarget = ownBlueMon;
+        ai.stateLockUntil = G.time + 0.45;
+      } else {
+        ai.state = "retreat";
+      }
+    } else if (teamPlan.mode === "dragon" && G.epicMonster && G.epicMonster.alive &&
+               hpRatio >= (teamPlan.canFinishDragonIn1s ? 0.25 : 0.42) &&
+               (dragonFinishClose || !travelBlockedByCombat)) {
+      if (!dragonFinishClose && dist(h, G.epicMonster) > 300 && (interceptFoesNow.length > 0 || hitEnRouteNow)) {
+        ai.travelBreakUntil = G.time + 1.8;
+        ai.jungleTarget = null;
+        var dOutnum = (nearEnemies520.length >= alliesNearMeCount + 2) ||
+          (nearEnemies520.length > alliesNearMeCount && hpRatio < 0.65) ||
+          (hpRatio < retreatAt + 0.08);
+        ai.state = dOutnum ? "retreat" : "push";
+        ai.stateLockUntil = G.time + 0.5;
+      } else {
+        ai.state = "jungle";
+        ai.jungleTarget = G.epicMonster;
+        ai.stateLockUntil = G.time + 0.35;
+      }
     } else if (!towerRetreat && !foeStealthed && !foeInFountainBan && foe.alive &&
                pHpRatio < execP && hpRatio > execMe && distToPlayer <= engageRange + 140 &&
                (!foeTowerDanger || canDiveKill)) {
@@ -495,61 +1014,67 @@ function updateAI(h, dt) {
     } else if (ai.state === "jungle") {
       var mon0 = ai.jungleTarget;
       var monHpPct = mon0 ? (mon0.hp / Math.max(1, mon0.maxHp)) : 1;
-      var monAlmostDead = !!(mon0 && mon0.alive && monHpPct < (mon0.isEpic ? 0.22 : 0.30) && dist(h, mon0) <= aiRange + 90);
-      var hitByHeroNow = foe.alive && (G.time - (h.lastHeroDamagedAt || -99)) < 1.2 && dist(h, knownFoe) < 420;
-      var enemyClosing = !!(mon0 && foe.alive && dist(knownFoe, mon0) < (mon0.isEpic ? 460 : 380) && (hpRatio < 0.72 || hpRatio < pHpRatio - 0.10));
-      var towerEmergency = !!(myTower && G.minions.some(function (m) { return m.alive && m.team === enemyTeam && dist(m, myTower) < 440; }));
-      if (!mon0 || !mon0.alive || hpRatio < (mon0.isEpic ? 0.42 : 0.48) ||
-          hitByHeroNow || enemyClosing || towerEmergency ||
-          (enemyMinionsNearMyTower && !monAlmostDead) ||
-          (hasPushPriority && !monAlmostDead)) {
-        ai.state = (hpRatio < retreatAt + 0.06 || ((enemyClosing || hitByHeroNow) && hpRatio < 0.55)) ? "retreat" : "push";
+      var isEnRoute = !!(mon0 && mon0.alive && dist(h, mon0) > 300);
+      if (isEnRoute && !dragonFinishClose && (interceptFoesNow.length > 0 || hitEnRouteNow)) {
+        // v1.2 任務 5 微調：趕路途中遇敵攔截 → 依人數／血量轉頭接戰或後撤，並設防抖冷卻
+        ai.travelBreakUntil = G.time + 1.8;
         ai.jungleTarget = null;
-        ai.stateLockUntil = G.time + 0.4;
+        var jOutnum = (nearEnemies520.length >= alliesNearMeCount + 2) ||
+          (nearEnemies520.length > alliesNearMeCount && hpRatio < 0.65) ||
+          (hpRatio < retreatAt + 0.08);
+        ai.state = jOutnum ? "retreat" : "push";
+        ai.stateLockUntil = G.time + 0.5;
+      } else {
+        var dragonKeepGoing = !!(mon0 && mon0.isEpic && teamPlan.mode === "dragon");
+        var monAlmostDead = !!(mon0 && mon0.alive && (
+          mon0.isEpic ? (teamPlan.canFinishDragonIn1s || monHpPct <= 0.22) : (monHpPct <= campCommitHp)
+        ));
+        var hitByHeroNow = foe.alive && (G.time - (h.lastHeroDamagedAt || -99)) < 1.2 && dist(h, knownFoe) < 420;
+        var enemyClosing = !!(mon0 && getVisibleEnemiesNear(h.team, mon0.x, mon0.y, mon0.isEpic ? 520 : 380).length > 0 &&
+          (mon0.isEpic ? (teamPlan.dragonFocus !== "finish") : (hpRatio < 0.72 || hpRatio < pHpRatio - 0.10)));
+        var towerEmergency = !!(myTower && G.minions.some(function (m) { return m.alive && m.team === enemyTeam && dist(m, myTower) < 440; }));
+        if (!mon0 || !mon0.alive ||
+            (!dragonKeepGoing && hpRatio < criticalHp) ||
+            (mon0.isEpic ? (!dragonKeepGoing && hpRatio < 0.42) : (!monAlmostDead && hpRatio < 0.48)) ||
+            (mon0.isEpic ? (teamPlan.mode !== "dragon") :
+              ((hitByHeroNow || enemyClosing) && !monAlmostDead) ||
+              (towerEmergency && !monAlmostDead) ||
+              (enemyMinionsNearMyTower && !monAlmostDead) ||
+              (hasPushPriority && !monAlmostDead))) {
+          ai.state = (hpRatio < retreatAt + 0.06 || ((enemyClosing || hitByHeroNow) && hpRatio < 0.55)) ? "retreat" : "push";
+          ai.jungleTarget = null;
+          ai.stateLockUntil = G.time + 0.4;
+        }
       }
     } else if (G.time >= (ai.stateLockUntil || 0)) {
       ai.state = "push";
       ai.jungleTarget = null;
-      var waveNearCount = G.minions.filter(function (m) {
-        return m.alive && m.team === enemyTeam && dist(h, m) < 540;
-      }).length;
-      var canCheckDragon = !enemyMinionsNearMyTower && !hasPushPriority && !nearFoeTowerPush &&
-        (!laneWaveNearMe || (!foe.alive && waveNearCount <= 1)) &&
-        hpRatio >= 0.58 && h.level >= 4 && (diff.kiteChance || 0.5) >= 0.25;
-      var canCheckCamp = waveClearedAndSafe && hpRatio > 0.65 && h.level >= 2 && (diff.kiteChance || 0.5) >= 0.25;
-      if (canCheckDragon || canCheckCamp) {
+      var canCheckCamp = !isTankOrSupport(h) && !travelBlockedByCombat && teamPlan.mode === "push" &&
+        waveClearedAndSafe && hpRatio > 0.65 && h.level >= 2 && (diff.kiteChance || 0.5) >= 0.25;
+      if (canCheckCamp) {
         var bestMon = null, bestMonScore = -1e9;
         var isApHero = arch === "mage" || arch === "peach" || arch === "samus";
         (G.monsters || []).forEach(function (cand) {
-          if (!cand || !cand.alive) return;
+          if (!cand || !cand.alive || cand.isEpic) return;
+          if (cand.id && teamPlan.claimedCamps && teamPlan.claimedCamps[cand.id] && teamPlan.claimedCamps[cand.id] !== h.heroId) return;
           var dCand = dist(h, cand);
-          if (dCand > (cand.isEpic ? 1850 : 1350)) return;
-          var sc;
-          if (cand.isEpic) {
-            if (!canCheckDragon) return;
-            var foeToEpic = foe.alive ? dist(knownFoe, cand) : 9999;
-            if (foe.alive && foeToEpic <= 460 && pHpRatio >= hpRatio - 0.12) return;
-            sc = (!foe.alive ? 320 : 210) - dCand * 0.14;
-          } else {
-            if (!canCheckCamp) return;
-            var ownSide = cand.side === h.team;
-            if (!ownSide && ((diff.kiteChance || 0) < 0.85 || hpRatio < 0.78)) return;
-            if (cand.campType !== "small" && (h.level < 3 || hpRatio < 0.68)) return;
-            var foeDistToCamp = foe.alive ? dist(knownFoe, cand) : 9999;
-            var playerAway = !foe.alive || foeDistToCamp > (ownSide ? 420 : 650) ||
-              (foe.hp / foe.maxHp < hpRatio - 0.25);
-            if (!playerAway) return;
-            sc = (ownSide ? 180 : 0) - dCand * 0.25 +
-              (cand.campType === "blue" && isApHero ? 90 : 0) +
-              (cand.campType === "red" && !isApHero ? 90 : 0) +
-              (cand.campType === "small" && hpRatio < 0.75 ? 70 : 0);
-          }
+          if (dCand > 1350) return;
+          var ownSide = cand.side === h.team;
+          if (!ownSide && ((diff.kiteChance || 0) < 0.85 || hpRatio < 0.78)) return;
+          if (cand.campType !== "small" && (h.level < 3 || hpRatio < 0.68)) return;
+          var foesAtCamp = getVisibleEnemiesNear(h.team, cand.x, cand.y, ownSide ? 420 : 650);
+          if (foesAtCamp.length > 0 && foesAtCamp[0].hp / Math.max(1, foesAtCamp[0].maxHp) >= hpRatio - 0.25) return;
+          var sc = (ownSide ? 180 : 0) - dCand * 0.25 +
+            (cand.campType === "blue" && isApHero ? 90 : 0) +
+            (cand.campType === "red" && !isApHero ? 90 : 0) +
+            (cand.campType === "small" && hpRatio < 0.75 ? 70 : 0);
           if (sc > bestMonScore) { bestMonScore = sc; bestMon = cand; }
         });
-        if (bestMon && aiRand() < (bestMon.isEpic ? ((diff.kiteChance || 0) >= 0.50 ? 0.90 : 0.65) : 0.45)) {
+        if (bestMon && aiRand() < 0.45) {
           ai.state = "jungle";
           ai.jungleTarget = bestMon;
           ai.stateLockUntil = G.time + 0.5;
+          if (bestMon.id && teamPlan.claimedCamps) teamPlan.claimedCamps[bestMon.id] = h.heroId;
         }
       }
     }
@@ -573,7 +1098,7 @@ function updateAI(h, dt) {
         var mp = lanePoint(hc.s + ownSign * (meleeLike ? 52 : Math.min(140, aiRange * 0.72)), hc.d + (hc.d < 0 ? 18 : -18));
         ai.tx = mp.x; ai.ty = mp.y;
       }
-      if (h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana &&
+      if (mpRatio > clearManaThresh && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana &&
           dist(h, jt) < (meleeLike ? 175 : 460)) {
         if (tryAiCast("q", { angle: Math.atan2(jt.y - h.y, jt.x - h.x),
                             x: jt.x, y: jt.y }) && arch === "samus")
@@ -581,106 +1106,155 @@ function updateAI(h, dt) {
       }
       if (arch === "tank" && hpRatio < 0.75 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
         tryAiCast("w", { angle: h.facing, x: h.x, y: h.y });
-      if (jt.isEpic && h.mp >= h.maxMp * 0.35 && dist(h, jt) < (meleeLike ? 190 : 440)) {
+      if (mpRatio > clearManaThresh && dist(h, jt) < (meleeLike ? 190 : 440)) {
         var jtAng = Math.atan2(jt.y - h.y, jt.x - h.x);
-        if ((arch === "ranged" || arch === "mage" || arch === "melee" || arch === "peach" || arch === "samus" || arch === "sheik") &&
+        // 希克清野只用 Q 疊層＋普攻，不亂交進場位移 W
+        if ((arch === "ranged" || arch === "mage" || arch === "melee" || arch === "peach" || arch === "samus") &&
             h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana) {
           tryAiCast("w", { angle: jtAng, x: jt.x, y: jt.y });
-        } else if ((arch === "melee" || arch === "kong" || arch === "fox" || arch === "ranged") &&
+        } else if ((arch === "melee" || arch === "kong" || arch === "fox" || arch === "ranged" || arch === "samus") &&
             h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana) {
           tryAiCast("e", { angle: jtAng, x: jt.x, y: jt.y });
         }
       }
     } else {
-      // 跟著最前線的自家小兵推進；沒有兵線就守在自家塔後
-      var front = null, frontS = 0;
-      G.minions.forEach(function (m) {
-        if (!m.alive || m.team !== h.team) return;
-        var ms = toLaneCoord(m.x, m.y).s;
-        if (!front || (pushSign > 0 ? ms > frontS : ms < frontS)) { front = m; frontS = ms; }
-      });
-      var playerNear = foe.alive && !foeStealthed && dist(h, knownFoe) < (ai.state === "chase" ? engageRange + 150 : engageRange);
+      // v1.2 任務 5 補強：移除硬性「跟在己方小兵後方」站位，改為主動對線清兵與塔外安全待機
+      var underEnemyTowerSafe = !!(foe && foe.alive && !foeStealthed &&
+        isUnitUnderEmptyEnemyTower(h.team, knownFoe) && !canDiveKill);
+      var playerNear = foe.alive && !foeStealthed && !underEnemyTowerSafe &&
+        dist(h, knownFoe) < (ai.state === "chase" ? engageRange + 150 : engageRange);
       var enemyPressure = !!(myTower && G.minions.some(function (m) {
         return m.alive && m.team === enemyTeam && dist(m, myTower) < 430;
       }));
-      var preferTowerNow = allyMinionsUnderFoeTower && !stackDanger && !execIntent &&
+      var preferTowerNow = allyMinionsUnderFoeTower && !stackDanger && !execIntent && !hasTowerDiveAdvantage &&
         (!foe.alive || pHpRatio >= 0.45) && dist(h, foeTower) < structureRange(foeTower) + 120;
-      if (playerNear && !preferTowerNow && !foeInFountainBan && (hpRatio > 0.4 || execIntent || ai.state === "chase")) {
-        var away = Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x);
-        var want = arch === "mage" ? 222 : (arch === "samus" ? 214 : (arch === "ranged" ? 210 : (arch === "fox" ? 205 : (arch === "peach" ? 202 : (arch === "sheik" ? 78 : (arch === "tank" ? 68 : 62))))));
-        if (ai.state === "chase") want = Math.min(want, aiRange * 0.82);
-        if (foeStealthed) want = Math.max(want, 175);
-        var kiteMul = Math.max(0.2, diff.kiteChance || 0.55);
-        var strafeAmt = (foeStealthed ? 85 : (meleeLike ? 18 : 55)) * kiteMul;
-        ai.tx = knownFoe.x + Math.cos(away) * want + Math.cos(away + Math.PI / 2) * ai.strafeDir * strafeAmt;
-        ai.ty = knownFoe.y + Math.sin(away) * want + Math.sin(away + Math.PI / 2) * ai.strafeDir * strafeAmt;
-        var ec = toLaneCoord(ai.tx, ai.ty);
-        var ep = lanePoint(ec.s, clamp(ec.d, -820, 820));
-        ai.tx = ep.x; ai.ty = ep.y;
+      var foesNearMe = getVisibleEnemiesNear(h.team, h.x, h.y, 560).length;
+      var alliesNearMe = G.heroes.filter(function (al) {
+        return al && al.alive && al.team === h.team && dist(al, h) <= 580;
+      }).length;
+      var outnumberedPullBack = !execIntent && ((foesNearMe >= alliesNearMe + 2) || (foesNearMe > alliesNearMe && hpRatio < 0.55));
+      var safeEnemyMinion = null, safeMinScore = 1e9;
+      G.minions.forEach(function (m) {
+        if (!m.alive || m.team === h.team) return;
+        if (foeTower && foeTower.alive && dist(m, foeTower) <= structureRange(foeTower) + 28 && !allyMinionsUnderFoeTower) return;
+        var md = dist(h, m);
+        if (md > 680) return;
+        var sc = md - (meleeLike && m.hp <= basicDamageOf(h) * 1.2 && md <= 420 ? 500 : 0);
+        if (sc < safeMinScore) { safeMinScore = sc; safeEnemyMinion = m; }
+      });
+      if (outnumberedPullBack && myTower) {
+        var backP = lanePoint(toLaneCoord(myTower.x, myTower.y).s +
+          ownSign * (myTower.kind === "nexus" ? -120 : 120), ai.strafeDir * 32);
+        ai.tx = backP.x; ai.ty = backP.y;
+      } else if (playerNear && !preferTowerNow && !foeInFountainBan && (hpRatio > 0.4 || execIntent || ai.state === "chase")) {
+        var wallBetweenFoe = false;
+        if (typeof EPIC_PITS !== "undefined" && EPIC_PITS) {
+          for (var wpi = 0; wpi < EPIC_PITS.length; wpi++) {
+            if (segmentHitsPitWall(h.x, h.y, knownFoe.x, knownFoe.y, EPIC_PITS[wpi], h.r || 24)) {
+              wallBetweenFoe = true;
+              break;
+            }
+          }
+        }
+        if (wallBetweenFoe) {
+          // 目標在岩壁另一側：直接以敵人座標為目標，交由 steerAroundEpicPit 繞經龍坑開口
+          ai.tx = knownFoe.x;
+          ai.ty = knownFoe.y;
+        } else {
+          var away = Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x);
+          var want;
+          if (arch === "mage") want = clamp(aiRange * 0.96, 224, 245);
+          else if (arch === "peach") want = clamp(aiRange * 0.96, 206, 226);
+          else if (arch === "sheik") {
+            want = (sheikMarkStacks(h, foe) < 3 && foe.hp / Math.max(1, foe.maxHp) >= 0.45 && h.cds.q <= 1.2) ? 155 : 78;
+          } else {
+            want = meleeLike ? (arch === "tank" ? 68 : 62) : clamp(aiRange * 0.90, 175, 228);
+          }
+          if (ai.state === "chase") want = Math.min(want, aiRange * 0.82);
+          if (foeStealthed) want = Math.max(want, 175);
+          var kiteMul = Math.max(0.2, diff.kiteChance || 0.55);
+          var strafeAmt = (foeStealthed ? 85 : (meleeLike ? (h.atkCd > 0.08 ? 48 : 30) : 55)) * kiteMul;
+          ai.tx = knownFoe.x + Math.cos(away) * want + Math.cos(away + Math.PI / 2) * ai.strafeDir * strafeAmt;
+          ai.ty = knownFoe.y + Math.sin(away) * want + Math.sin(away + Math.PI / 2) * ai.strafeDir * strafeAmt;
+          if (arch === "peach") {
+            // 碧姬站位偏向輔助後排，避開無意義前壓吃第一波集火
+            var frontAlly = null, frontAllyD = 1e9;
+            G.heroes.forEach(function (al) {
+              if (!al || al === h || !al.alive || al.team !== h.team || dist(h, al) > 460) return;
+              var df = dist(al, knownFoe);
+              if (df < dist(h, knownFoe) && df < frontAllyD) { frontAllyD = df; frontAlly = al; }
+            });
+            if (frontAlly) {
+              ai.tx = frontAlly.x + Math.cos(away) * 95 + Math.cos(away + Math.PI / 2) * ai.strafeDir * 24;
+              ai.ty = frontAlly.y + Math.sin(away) * 95 + Math.sin(away + Math.PI / 2) * ai.strafeDir * 24;
+            }
+          }
+          var ec = toLaneCoord(ai.tx, ai.ty);
+          var ep = lanePoint(ec.s, clamp(ec.d, -820, 820));
+          ai.tx = ep.x; ai.ty = ep.y;
+        }
         if (foeTower) {
-          var minionsUnder = G.minions.some(function (m) {
-            return m.alive && m.team === h.team && dist(m, foeTower) <= structureRange(foeTower) + 30;
-          });
-          if (!execIntent && !minionsUnder && distXY(ai.tx, ai.ty, foeTower.x, foeTower.y) < structureRange(foeTower) + 24) {
+          if (!execIntent && !allyMinionsUnderFoeTower && distXY(ai.tx, ai.ty, foeTower.x, foeTower.y) < structureRange(foeTower) + 24) {
             var fb0 = waveFallback();
             ai.tx = fb0.x; ai.ty = fb0.y;
           }
         }
-      } else if (front) {
-        // 任務四十六防抖：保持安全側向偏移，修正漏寫 ai.ty 的斜向偏移 bug
-        var sideOffset = ai.strafeDir * (meleeLike ? 26 : 34);
-        var baseDist = meleeLike ? 72 : (arch === "mage" ? 165 : (arch === "samus" ? 155 : (arch === "peach" ? 150 : 120)));
-        var fp = lanePoint(frontS + ownSign * baseDist, sideOffset);
-        ai.tx = fp.x; ai.ty = fp.y;
-        if (hpRatio >= 0.52 && !enemyPressure) {
-          fp = lanePoint(frontS + ownSign * 72, sideOffset);
-          ai.tx = fp.x; ai.ty = fp.y;
+      } else if (teamPlan.mode === "teamfight" && teamPlan.focusTarget && teamPlan.focusTarget.alive &&
+                 hpRatio >= retreatAt + 0.05 && dist(h, teamPlan.focusTarget) <= 950) {
+        ai.tx = teamPlan.focusX;
+        ai.ty = teamPlan.focusY;
+      } else if (preferTowerNow && foeTower && !structureInvulnerable(foeTower)) {
+        var dp = lanePoint(toLaneCoord(foeTower.x, foeTower.y).s +
+          ownSign * (foeTower.r + (meleeLike ? Math.min(48, aiRange * 0.72) : Math.max(120, aiRange * 0.88))), meleeLike ? 30 : 0);
+        ai.tx = dp.x; ai.ty = dp.y;
+      } else if (safeEnemyMinion) {
+        var smc = toLaneCoord(safeEnemyMinion.x, safeEnemyMinion.y);
+        var mDist = meleeLike ? Math.min(48, aiRange * 0.75) : (aiRange * 0.88);
+        var sideOff = ai.strafeDir * (meleeLike ? 18 : 28);
+        var smp = lanePoint(smc.s + ownSign * mDist, smc.d + sideOff);
+        ai.tx = smp.x; ai.ty = smp.y;
+      } else if (foeTower && foeTower.alive && !enemyPressure && hpRatio >= 0.45) {
+        // v1.2 任務 5 微調：無敵兵與敵人時於動態塔間走廊來回巡邏遊走
+        var pBounds = getLanePatrolBounds(h, foeTower);
+        if (!ai.patrolDir) ai.patrolDir = 1;
+        var mySNow = toLaneCoord(h.x, h.y).s;
+        var targetPatrolS = ai.patrolDir > 0 ? pBounds.frontS : pBounds.backS;
+        if (Math.abs(mySNow - targetPatrolS) <= 48) {
+          ai.patrolDir = -ai.patrolDir;
+          ai.strafeDir *= -1;
+          targetPatrolS = ai.patrolDir > 0 ? pBounds.frontS : pBounds.backS;
         }
-        if (foeTower && dist(front, foeTower) > structureRange(foeTower) + 18) {
-          var bc = toLaneCoord(ai.tx, ai.ty);
-          var bp = lanePoint(clampSafeS(bc.s,
-            toLaneCoord(foeTower.x, foeTower.y).s + ownSign * (structureRange(foeTower) + 60),
-            ownSign), bc.d);
-          ai.tx = bp.x; ai.ty = bp.y;
-        }
-        if (foeTower && !structureInvulnerable(foeTower)) {
-          var tanking2 = G.minions.some(function (m) {
-            return m.alive && m.team === h.team && dist(m, foeTower) <= structureRange(foeTower) + 30;
-          });
-          if (tanking2 && !stackDanger) {
-            var dp = lanePoint(toLaneCoord(foeTower.x, foeTower.y).s +
-              ownSign * (foeTower.r + (meleeLike ? Math.min(48, aiRange * 0.72) : Math.max(120, aiRange - 28))), meleeLike ? 30 : 0);
-            ai.tx = dp.x; ai.ty = dp.y;
-          }
-        }
-        // 近戰/坦克補刀：走向射程外最近的殘血敵方小兵
-        if (meleeLike) {
-          var lastHit = null, lhd = 340;
-          G.minions.forEach(function (m) {
-            if (!m.alive || m.team === h.team) return;
-            var dd = dist(h, m);
-            if (m.hp <= basicDamageOf(h) * 1.2 && dd < lhd) { lhd = dd; lastHit = m; }
-          });
-          if (lastHit && !(foeTower && dist(lastHit, foeTower) < structureRange(foeTower) + 8 &&
-              !G.minions.some(function (m) { return m.alive && m.team === h.team && dist(m, foeTower) <= structureRange(foeTower) + 30; }))) {
-            var lhc = toLaneCoord(lastHit.x, lastHit.y);
-            var lhp = lanePoint(lhc.s + ownSign * 46, lhc.d);
-            ai.tx = lhp.x; ai.ty = lhp.y;
-          }
-        }
+        var wp = lanePoint(targetPatrolS, ai.strafeDir * (meleeLike ? 32 : 46));
+        ai.tx = wp.x; ai.ty = wp.y;
       } else if (myTower) {
         var gp = (hpRatio >= 0.52 && !enemyPressure)
-          ? lanePoint(LANE.midS + ownSign * 80, 0)
+          ? lanePoint(LANE.midS + pushSign * 140, ai.strafeDir * 28)
           : lanePoint(toLaneCoord(myTower.x, myTower.y).s +
-              ownSign * (myTower.kind === "nexus" ? -140 : 150), 0);
+              ownSign * (myTower.kind === "nexus" ? -140 : 120), 0);
         ai.tx = gp.x; ai.ty = gp.y;
       }
       ai.tx = clamp(ai.tx, 70, WORLD.w - 70);
       ai.ty = clamp(ai.ty, 80, WORLD.h - 80);
     }
     ai.strafeT -= rMin;
-    if (ai.strafeT <= 0) { ai.strafeDir *= -1; ai.strafeT = 1.6 + aiRand() * 1.6; }
+    if (ai.strafeT <= 0) {
+      ai.strafeDir *= -1;
+      ai.strafeT = (meleeLike ? 0.9 : 1.6) + aiRand() * (meleeLike ? 0.7 : 1.6);
+    }
 
+    // v1.2 任務 5 收尾：安全空檔預先蓄力（森喜鋼滿蓄、薩姆斯邊走邊蓄滿帶進戰鬥）
+    if (ai.state === "push" && !towerRetreat && mpRatio > clearManaThresh && !kongLocked(h)) {
+      if (arch === "kong" && !h.kongChargingQ && !h.kongChargedAtkReady && !h.kongWindup && !h.kongLaunch &&
+          h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana &&
+          getVisibleEnemiesNear(h.team, h.x, h.y, 420).length === 0) {
+        if (kongStartCharge(h)) ai.kongReleaseAt = G.time + (h.kongMaxCharge || 1.4) + 0.05;
+      } else if (arch === "samus" && !h.samusChargingQ && !h.samusBeam &&
+          h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana &&
+          getVisibleEnemiesNear(h.team, h.x, h.y, 195).length === 0 &&
+          (!foe.alive || foeStealthed || dist(h, knownFoe) > 195)) {
+        if (samusStartCharge(h, h.facing)) ai.samusReleaseAt = G.time + (h.samusMaxCharge || 1.25) + 2.4;
+      }
+    }
     // 施放技能（依定位與難度 comboDelay 節奏；草叢/迷霧不可見時不主動施放）
     if ((ai.state === "push" || ai.state === "chase") && foe.alive && !foeStealthed) {
       var dP = dist(h, knownFoe);
@@ -692,79 +1266,126 @@ function updateAI(h, dt) {
                  y: knownFoe.y + (aiRand() * spread - spread / 2) };
       };
       var towerDanger = foeTowerDanger;
+      var foeHpPct = foe.hp / Math.max(1, foe.maxHp);
+      var foeHardCc = isStunned(foe) || isSleeping(foe);
       if (!noHeroAggro && arch === "melee") {
-        var foeControlled = G.time < (foe.slowUntil || 0) || isStunned(foe);
-        if (dP < 190 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana &&
-            (foeControlled || foe.hp / foe.maxHp < 0.65 ||
-             (dP < 150 && foe.hp / foe.maxHp < 0.85)))
-          tryAiCast("r", aimAtPlayer());
-        else if (dP < 150 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana)
-          tryAiCast("q", aimAtPlayer());
-        if (dP < 145 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana &&
-            (hpRatio < 0.8 || G.time >= (foe.swordMarkUntil || 0)))
-          tryAiCast("w", aimAtPlayer());
-        if (dP > 150 && dP < 330 && hpRatio > 0.5 && !towerDanger &&
-            G.time >= (h.comboBoostUntil || 0) &&
-            h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana && aiRand() < 0.8)
+        // 劍士：E 進場掛印記；有印記 Q(定身)→R→W→A；無印記 A→W→Q→R（控到/殘血/CD保底開 R）
+        var hasSwordMark = G.time < (foe.swordMarkUntil || 0);
+        if (dP > 130 && dP < 330 && hpRatio > 0.45 && !towerDanger &&
+            h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
           tryAiCast("e", aimAtPlayer());
+        if (hasSwordMark) {
+          if (dP < 150 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
+            tryAiCast("q", aimAtPlayer());
+          else if (dP < 190 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+              (foeHardCc || G.time < (foe.slowUntil || 0) || h.cds.q > 0 || foeHpPct < 0.50))
+            tryAiCast("r", aimAtPlayer());
+          else if (dP < 145 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
+            tryAiCast("w", aimAtPlayer());
+        } else {
+          if (dP < 145 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
+            tryAiCast("w", aimAtPlayer());
+          else if (dP < 150 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
+            tryAiCast("q", aimAtPlayer());
+          else if (dP < 190 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+              (foeHardCc || (h.cds.q > 0 && h.cds.w > 0) || foeHpPct < 0.45))
+            tryAiCast("r", aimAtPlayer());
+        }
       } else if (!noHeroAggro && arch === "ranged") {
-        if (dP < 270 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana &&
-            (foe.hp / foe.maxHp < 0.7 || hpRatio > 0.45))
+        // 遊俠：維持遠程拉打，積極開啟強化與輸出技走 A
+        if (dP < 310 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana && (foeHpPct < 0.85 || hpRatio > 0.40))
           tryAiCast("r", aimAtPlayer());
-        else if (dP < 290 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana)
+        else if (dP < 310 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
           tryAiCast("q", aimAtPlayer());
-        if (dP < 340 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana && aiRand() < 0.85)
+        if (dP < 340 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana && aiRand() < 0.95)
           tryAiCast("w", aimAtPlayer());
-        if (dP < 150 && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana && aiRand() < 0.8)
+        if (dP < 155 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana && aiRand() < 0.85)
           tryAiCast("e", { angle: Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x), x: h.x, y: h.y });
       } else if (!noHeroAggro && arch === "mage") {
-        // 任務六十八/六十九莉安格 AI：R 遠距轟炸(420) -> W 暈眩法球 -> Q 星芒法陣(280) -> E 護盾反噬
-        if (dP <= 415 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana &&
-            (foe.hp / foe.maxHp < 0.65 || isStunned(foe) || (dP <= 340 && hpRatio > 0.50)))
+        // 莉安格：遠距 Poke（R→W→Q），E 嚴格保留給近距 <= 240px 自保反制
+        if (dP <= 415 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+            (foeHardCc || foeHpPct < 0.65 || (dP <= 350 && hpRatio > 0.50)))
           tryAiCast("r", aimAtPlayer());
-        else if (dP <= 335 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana && aiRand() < 0.88)
+        else if (dP <= 335 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana && aiRand() < 0.92)
           tryAiCast("w", aimAtPlayer());
-        else if (dP <= 275 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana && aiRand() < 0.90)
+        else if (dP <= 275 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana && aiRand() < 0.92)
           tryAiCast("q", aimAtPlayer());
-        if ((dP < 240 || hpRatio < 0.72) && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana)
+        if ((dP <= 240 || getVisibleEnemiesNear(h.team, h.x, h.y, 240).length > 0) &&
+            h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
           tryAiCast("e", { angle: h.facing, x: h.x, y: h.y });
       } else if (!noHeroAggro && arch === "assassin") {
-        if (h.yoneE && (hpRatio < 0.35 || !foe.alive || towerDanger))
+        // 隱刃（類犽凝）：Q 疊旋風，E 進場→Q3/R→W 換血＋Q；殘血/少打多主動 E2 拉回
+        var yq3Ready = (h.yoneQStacks || 0) >= 2 && G.time < (h.yoneQStackUntil || 0);
+        if (h.yoneE && (hpRatio < 0.38 || !foe.alive || towerDanger ||
+            nearEnemies520.length >= alliesNearMeCount + 2 ||
+            (h.cds.q > 0 && h.cds.w > 1.5 && hpRatio < 0.58)))
           tryAiCast("e", { angle: h.facing, x: h.x, y: h.y });
-        else if (dP <= 400 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana &&
-            (foe.hp / foe.maxHp < 0.62 || dP < 260))
-          tryAiCast("r", aimAtPlayer());
-        else if (!h.yoneE && dP > 110 && dP <= 310 && hpRatio > 0.48 && !towerDanger &&
-                 h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana)
+        else if (!h.yoneE && dP > 105 && dP <= 315 && hpRatio > 0.45 && !towerDanger &&
+                 h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana &&
+                 (yq3Ready || h.cds.r <= 0 || foeHpPct < 0.65 || dP <= 240))
           tryAiCast("e", aimAtPlayer());
-        if (dP <= 170 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
+        else if (yq3Ready && dP <= 260 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
+          tryAiCast("q", aimAtPlayer());
+        else if (dP <= 400 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+                 (foeHardCc || h.yoneE || foeHpPct < 0.62 || dP < 260))
+          tryAiCast("r", aimAtPlayer());
+        if (dP <= 175 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
           tryAiCast("w", aimAtPlayer());
-        var yqRange = (h.yoneQStacks || 0) >= 2 ? 260 : 150;
-        if (dP <= yqRange && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana && aiRand() < 0.9)
+        if (dP <= (yq3Ready ? 260 : 185) && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
           tryAiCast("q", aimAtPlayer());
       } else if (!noHeroAggro && arch === "kong") {
-        if (dP >= 350 && dP <= 1550 && hpRatio > 0.55 && !towerDanger &&
-            h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana && aiRand() < 0.45)
-          tryAiCast("r", aimAtPlayer());
-        else if (dP <= 126 && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana && aiRand() < 0.85)
-          tryAiCast("e", aimAtPlayer());
-        if (!h.kongChargingQ && !h.kongWindup && !h.kongLaunch &&
-            dP < 240 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana && aiRand() < 0.8) {
-          if (tryAiCast("q", aimAtPlayer())) ai.kongReleaseAt = G.time + 0.4;
+        // 森喜鋼：持有強化普攻時優先 W 貼臉或 E 暈接 A（避免技能連按浪費被動）；無強化時正常進場／支援 R
+        if (h.kongChargedAtkReady) {
+          if (dP > 110 && dP <= 285 && !towerDanger && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
+            tryAiCast("w", aimAtPlayer());
+          else if (dP <= 126 && h.atkCd > 0.12 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
+            tryAiCast("e", aimAtPlayer());
+        } else {
+          if (dP >= 350 && dP <= 1550 && hpRatio > 0.55 && !towerDanger &&
+              h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana && aiRand() < 0.5)
+            tryAiCast("r", aimAtPlayer());
+          else if (dP <= 126 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana && aiRand() < 0.9)
+            tryAiCast("e", aimAtPlayer());
+          if (dP > 140 && dP < 295 && hpRatio > 0.45 && !towerDanger &&
+              !h.kongChargingQ && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana && aiRand() < 0.8)
+            tryAiCast("w", aimAtPlayer());
+          if (!h.kongChargingQ && !h.kongWindup && !h.kongLaunch &&
+              dP > 160 && dP < 260 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana) {
+            if (kongStartCharge(h)) ai.kongReleaseAt = G.time + 0.55;
+          }
         }
-        if (dP > 150 && dP < 300 && hpRatio > 0.45 && !towerDanger &&
-            !h.kongChargingQ && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana && aiRand() < 0.75)
-          tryAiCast("w", aimAtPlayer());
       } else if (!noHeroAggro && arch === "peach") {
-        if (dP <= 220 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana)
+        // 碧姬：Q 優先奶殘血隊友(<75%)或自己，再丟敵消耗；E 給受傷/前排；R 留團戰或反開
+        var healAlly = null, healAllyRatio = 0.75;
+        G.heroes.forEach(function (al) {
+          if (!al || al === h || !al.alive || al.team !== h.team || dist(h, al) > 410) return;
+          var ar = al.hp / Math.max(1, al.maxHp);
+          if (ar < healAllyRatio) { healAllyRatio = ar; healAlly = al; }
+        });
+        var peachETrigger = hpRatio < 0.78 && dP <= 360 || (G.time - (h.lastHeroDamagedAt || -99)) < 1.8 || dP <= 210 ||
+          G.heroes.some(function (al) {
+            return al && al !== h && al.alive && al.team === h.team && dist(h, al) <= 190 &&
+              ((G.time - (al.lastHeroDamagedAt || -99)) < 1.8 || (al.hp / Math.max(1, al.maxHp) < 0.78 && dP <= 360));
+          });
+        var enemiesInPeachR = getVisibleEnemiesNear(h.team, h.x, h.y, 260).length;
+        var allyUrgentHeal = G.heroes.some(function (al) {
+          return al && al.alive && al.team === h.team && dist(h, al) <= 240 && al.hp / Math.max(1, al.maxHp) < 0.55;
+        });
+        var allyDived = G.heroes.some(function (al) {
+          return al && al !== h && al.alive && al.team === h.team && dist(h, al) <= 240 && al.hp / Math.max(1, al.maxHp) < 0.72 && dP <= 260;
+        });
+        if (dP <= 255 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+            (enemiesInPeachR >= 2 || allyDived || (allyUrgentHeal && enemiesInPeachR >= 1)))
           tryAiCast("r", aimAtPlayer());
-        else if (dP <= 155 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
+        else if (dP <= 155 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
           tryAiCast("w", aimAtPlayer());
-        if ((dP <= 230 || hpRatio < 0.85) && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana)
+        if (peachETrigger && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
           tryAiCast("e", { angle: h.facing, x: h.x, y: h.y });
-        if (dP <= 400 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana && aiRand() < 0.88)
+        if (healAlly && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana) {
+          tryAiCast("q", { angle: Math.atan2(healAlly.y - h.y, healAlly.x - h.x), x: healAlly.x, y: healAlly.y });
+        } else if (dP <= 400 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana && aiRand() < 0.90)
           tryAiCast("q", aimAtPlayer());
-        else if (h.cds.q <= 0 && h.mp >= Math.max(skillDef(h,'q').mana, 120)) {
+        else if (h.cds.q <= 0 && mpRatio > clearManaThresh && h.mp >= Math.max(skillDef(h, "q").mana, 120)) {
           var healTarget = null, healScore = 1e9;
           G.minions.forEach(function (m) {
             if (!m.alive || m.team !== h.team || dist(h, m) > 380) return;
@@ -774,63 +1395,58 @@ function updateAI(h, dt) {
             if (score < healScore) { healScore = score; healTarget = m; }
           });
           if (healTarget)
-            tryAiCast("q", { angle: Math.atan2(healTarget.y - h.y, healTarget.x - h.x),
-                                x: healTarget.x, y: healTarget.y });
+            tryAiCast("q", { angle: Math.atan2(healTarget.y - h.y, healTarget.x - h.x), x: healTarget.x, y: healTarget.y });
         }
       } else if (!noHeroAggro && arch === "samus" && !h.samusChargingQ) {
-        if (dP <= 165 && (hpRatio < 0.65 || dP <= 110) &&
-            h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
+        // 薩姆斯：W 拉開、E 高頻消耗、非貼臉邊走邊蓄 Q、R 等 Q/E 打完或殘血/多人收割
+        if (dP <= 170 && (hpRatio < 0.65 || dP <= 115) && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
           tryAiCast("w", { angle: Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x), x: h.x, y: h.y });
-        else if (dP <= 390 && dP > 140 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana)
-          tryAiCast("r", aimAtPlayer());
-        else if (dP <= 410 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana &&
-                 aiRand() < 0.88) {
-          if (tryAiCast("q", aimAtPlayer())) {
-            var chargeDur = diff.samusCharge || 0.75;
-            if (hpRatio < 0.45) chargeDur *= 0.7;
-            ai.samusReleaseAt = G.time + chargeDur;
+        if (!h.samusChargingQ && !h.samusBeam && dP <= 400 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
+          tryAiCast("e", aimAtPlayer());
+        if (!h.samusChargingQ && !h.samusBeam && dP <= 420 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana) {
+          if (samusStartCharge(h, aimAtPlayer().angle)) {
+            ai.samusReleaseAt = G.time + (dP <= 180 ? 0.25 : ((h.samusMaxCharge || 1.25) + 0.35));
           }
         }
-        if (!h.samusChargingQ && !h.samusBeam && dP <= 380 &&
-            h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana && aiRand() < 0.85)
-          tryAiCast("e", aimAtPlayer());
+        var samusRReady = (h.cds.q > 0 && h.cds.e > 0) || foeHpPct < 0.45 ||
+          getVisibleEnemiesNear(h.team, h.x, h.y, 410).length >= 2;
+        if (samusRReady && dP <= 400 && dP > 140 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana)
+          tryAiCast("r", aimAtPlayer());
       } else if (!noHeroAggro && arch === "fox") {
-        if (dP <= 170 && hpRatio < 0.55 &&
-            h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
+        // 火狐：高頻 Q 穿插普攻、W 逃生/收頭、E 換血護盾、R 可開戰或清兵
+        if (dP <= 165 && hpRatio < 0.55 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
           tryAiCast("w", { angle: Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x), x: h.x, y: h.y });
-        else if (dP >= 110 && dP <= 185 && foe.hp / foe.maxHp < 0.35 &&
-                 hpRatio > 0.45 && !towerDanger &&
-                 h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
+        else if (dP >= 110 && dP <= 185 && foeHpPct < 0.35 && hpRatio > 0.45 && !towerDanger &&
+                 h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
           tryAiCast("w", aimAtPlayer());
-        else if (dP <= 460 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana)
-          tryAiCast("r", aimAtPlayer());
-        else if (dP <= 270 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana)
+        else if (dP <= 270 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
           tryAiCast("q", { angle: h.facing, x: h.x, y: h.y });
-        if (dP <= 260 && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana)
+        if (dP <= 265 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
           tryAiCast("e", { angle: h.facing, x: h.x, y: h.y });
+        if (dP <= 450 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+            (foeHpPct < 0.78 || getVisibleEnemiesNear(h.team, h.x, h.y, 460).length >= 2 || h.cds.q > 0))
+          tryAiCast("r", aimAtPlayer());
       } else if (!noHeroAggro && arch === "sheik") {
+        // 希克：先 E 減防＋Q 疊印記，滿 3 層或殘血(<45%)再交 W/R 爆發
         var sheikStacks = sheikMarkStacks(h, foe);
-        var sheikExec = foe.hp / foe.maxHp < 0.65 || sheikStacks >= 2;
-        if (dP <= 290 && sheikExec && h.cds.r <= 0 &&
-            h.mp >= skillDef(h,'r').mana &&
-            (sheikStacks >= 2 || foe.hp / foe.maxHp < 0.45))
-          tryAiCast("r", aimAtPlayer());
-        else if (dP > 100 && dP <= 330 && sheikExec && !towerDanger &&
-                 h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
-          tryAiCast("w", aimAtPlayer());
-        if (dP <= 355 && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana)
+        var sheikBurst = sheikStacks >= 3 || foeHpPct < 0.45;
+        if (dP <= 355 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
           tryAiCast("e", aimAtPlayer());
-        if (dP <= 320 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana &&
-            aiRand() < 0.9)
+        if (dP <= 335 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana)
           tryAiCast("q", aimAtPlayer());
-      } else if (!noHeroAggro && arch === "tank") {
-        // 任務六十七/六十八/六十九布里克 AI：無小兵擋線出 Q 飛爪(312) -> E 近身暈眩 -> R 60°磁力漩渦(175) -> W 超頻加速護盾
-        if (dP <= 168 && h.cds.r <= 0 && h.mp >= skillDef(h,'r').mana &&
-            (foe.hp / foe.maxHp < 0.72 || isStunned(foe)))
+        if (dP <= 290 && sheikBurst && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana)
           tryAiCast("r", aimAtPlayer());
-        else if (dP <= 135 && h.cds.e <= 0 && h.mp >= skillDef(h,'e').mana)
+        else if (dP > 95 && dP <= 325 && sheikBurst && !towerDanger && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
+          tryAiCast("w", aimAtPlayer());
+      } else if (!noHeroAggro && arch === "tank") {
+        // 布里克：Q 勾中後 E→R 接控鏈；W 只用於追擊或逃跑；平時不空放 R（除非多人貼臉）
+        var brickEnemiesClose = getVisibleEnemiesNear(h.team, h.x, h.y, 175).length;
+        if (dP <= 135 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
           tryAiCast("e", aimAtPlayer());
-        else if (dP >= 90 && dP <= 310 && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana) {
+        else if (dP <= 168 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+            (foeHardCc || brickEnemiesClose >= 2 || foeHpPct < 0.45 || (h.cds.e > 0 && dP <= 145)))
+          tryAiCast("r", aimAtPlayer());
+        else if (dP >= 90 && dP <= 310 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana) {
           var hAng = Math.atan2(knownFoe.y - h.y, knownFoe.x - h.x);
           var hCos = Math.cos(hAng), hSin = Math.sin(hAng);
           var hookBlocked = G.minions.some(function (m) {
@@ -842,30 +1458,42 @@ function updateAI(h, dt) {
           });
           if (!hookBlocked) tryAiCast("q", aimAtPlayer());
         }
-        if ((hpRatio < 0.78 || (dP > 130 && dP < 360)) && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
+        if ((ai.state === "chase" || (dP > 155 && dP <= 380)) && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
           tryAiCast("w", { angle: h.facing, x: h.x, y: h.y });
       }
-      // v1.1-g 守塔清兵：允許使用非大招技能（Q/W/E）清兵，嚴格禁止拿 R 清兵
+      // v1.1-g / v1.2 任務 5 收尾：清兵技能（僅火狐允許 R 清 >=3 兵或攻城車；希克僅用 Q 疊層清兵）
       var waveNear = G.minions.filter(function (m) {
         return m.alive && m.team === enemyTeam && dist(h, m) < 380;
       });
-      if (ai.state === "push" && !towerRetreat && (waveNear.length >= 2 || (waveNear.length >= 1 && enemyMinionsNearMyTower))) {
+      var hasSiegeInWave = waveNear.some(function (m) { return m.type === "siege"; });
+      var yoneNeedQStack = (arch === "assassin" && ((h.yoneQStacks || 0) < 2 || G.time >= (h.yoneQStackUntil || 0)));
+      if (arch === "fox" && ai.state === "push" && !towerRetreat && mpRatio > 0.35 &&
+          h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana &&
+          (waveNear.length >= 3 || (hasSiegeInWave && waveNear.length >= 1)) &&
+          nearEnemies520.length <= 1) {
+        var rcx = 0, rcy = 0;
+        waveNear.forEach(function (m) { rcx += m.x; rcy += m.y; });
+        rcx /= waveNear.length; rcy /= waveNear.length;
+        tryAiCast("r", { angle: Math.atan2(rcy - h.y, rcx - h.x), x: rcx, y: rcy });
+      }
+      if (ai.state === "push" && !towerRetreat && mpRatio > clearManaThresh &&
+          (waveNear.length >= 2 || (waveNear.length >= 1 && (enemyMinionsNearMyTower || yoneNeedQStack)))) {
         var cx = 0, cy = 0;
         waveNear.forEach(function (m) { cx += m.x; cy += m.y; });
         cx /= waveNear.length; cy /= waveNear.length;
         var waveAim = { angle: Math.atan2(cy - h.y, cx - h.x), x: cx, y: cy };
-        if ((dP > 240 || enemyMinionsNearMyTower) && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana &&
-            (!meleeLike || arch === "assassin" || waveNear.some(function (m) { return dist(h, m) < (skillDef(h, "q").aimRadius || 190); }))) {
+        if ((dP > 240 || enemyMinionsNearMyTower || yoneNeedQStack) && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana &&
+            (!meleeLike || arch === "assassin" || arch === "sheik" || waveNear.some(function (m) { return dist(h, m) < (skillDef(h, "q").aimRadius || 190); }))) {
           if (tryAiCast("q", waveAim) && arch === "samus") ai.samusReleaseAt = G.time + 0.6;
-        } else if ((arch === "ranged" || arch === "mage" || arch === "melee" || arch === "peach" || arch === "samus" || arch === "sheik") &&
+        } else if ((arch === "ranged" || arch === "mage" || arch === "melee" || arch === "peach" || arch === "samus") &&
             waveNear.length >= 2 && (dP > 220 || enemyMinionsNearMyTower) &&
             h.cds.w <= 0 && h.mp >= Math.max(skillDef(h, "w").mana, h.maxMp * 0.28) &&
             (!meleeLike || waveNear.some(function (m) { return dist(h, m) < (skillDef(h, "w").aimRadius || 165); }))) {
           tryAiCast("w", waveAim);
-        } else if ((arch === "kong" || arch === "fox" || arch === "sheik" || arch === "melee" || arch === "samus") &&
+        } else if ((arch === "kong" || arch === "fox" || arch === "melee" || arch === "samus") &&
             (waveNear.length >= 3 || (enemyMinionsNearMyTower && waveNear.length >= 2)) &&
             dP > 320 && h.cds.e <= 0 && h.mp >= Math.max(skillDef(h, "e").mana, h.maxMp * 0.35)) {
-          tryAiCast("e", waveAim);
+          if (tryAiCast("e", waveAim) && arch === "samus") ai.samusReleaseAt = G.time + 0.6;
         }
       }
       if (arch === "fox" && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana &&
@@ -895,6 +1523,31 @@ function updateAI(h, dt) {
         }
       }
     }
+    // v1.2 任務 5 微調：塔外待機／巡邏時可用長手非大招技能（Q/W/E）安全清兵或消耗塔下龜縮敵英雄
+    if (ai.state === "push" && !towerRetreat && mpRatio > clearManaThresh &&
+        (!foeTower || !foeTower.alive || allyMinionsUnderFoeTower || dist(h, foeTower) >= structureRange(foeTower) + 18)) {
+      var safeClearKeys = ["q", "w", "e"];
+      var pokeSafeTarget = (foe && foe.alive && !foeStealthed && isUnitUnderEmptyEnemyTower(h.team, knownFoe)) ? knownFoe : null;
+      for (var sck = 0; sck < safeClearKeys.length; sck++) {
+        var sKey = safeClearKeys[sck];
+        var sReach = getSkillSafeClearRange(h, sKey);
+        if (sReach <= 0 || h.cds[sKey] > 0 || h.mp < skillDef(h, sKey).mana) continue;
+        var towerMinion = null, tmDist = 1e9;
+        for (var tmi = 0; tmi < G.minions.length; tmi++) {
+          var mm = G.minions[tmi];
+          if (!mm.alive || mm.team !== enemyTeam) continue;
+          var md2 = dist(h, mm);
+          if (md2 <= sReach - 12 && md2 < tmDist) { tmDist = md2; towerMinion = mm; }
+        }
+        var castTarget = towerMinion || (pokeSafeTarget && dist(h, pokeSafeTarget) <= sReach - 12 ? pokeSafeTarget : null);
+        if (castTarget) {
+          if (tryAiCast(sKey, { angle: Math.atan2(castTarget.y - h.y, castTarget.x - h.x), x: castTarget.x, y: castTarget.y })) {
+            if (sKey === "q" && arch === "samus") ai.samusReleaseAt = G.time + 0.6;
+            break;
+          }
+        }
+      }
+    }
   }
 
   /* 任務二十六碧姬 AI 撿桃 */
@@ -915,7 +1568,31 @@ function updateAI(h, dt) {
     if (bestPeach) { ai.tx = bestPeach.x; ai.ty = bestPeach.y; }
   }
   if (G.time < ai.unstuckUntil && !towerRetreat) {
-    if (ai.state === "jungle" && ai.jungleTarget && ai.jungleTarget.alive) {
+    var pitUnstuck = null;
+    if (typeof EPIC_PITS !== "undefined" && EPIC_PITS) {
+      for (var upi = 0; upi < EPIC_PITS.length; upi++) {
+        var pp = EPIC_PITS[upi];
+        if (distXY(h.x, h.y, pp.x, pp.y) < pp.wallArcR + pp.wallThickR + 55) { pitUnstuck = pp; break; }
+      }
+    }
+    if (pitUnstuck) {
+      var uMouth = getEpicPitMouthPoint(pitUnstuck, 68);
+      if (distXY(h.x, h.y, pitUnstuck.x, pitUnstuck.y) < pitUnstuck.wallArcR + 10) {
+        if (segmentHitsPitWall(h.x, h.y, uMouth.x, uMouth.y, pitUnstuck, h.r || 24)) {
+          ai.tx = clamp(pitUnstuck.x + Math.cos(pitUnstuck.mouthAngle) * 58, 70, WORLD.w - 70);
+          ai.ty = clamp(pitUnstuck.y + Math.sin(pitUnstuck.mouthAngle) * 58, 80, WORLD.h - 80);
+        } else {
+          ai.tx = uMouth.x; ai.ty = uMouth.y;
+        }
+      } else {
+        var uOutAng = Math.atan2(h.y - pitUnstuck.y, h.x - pitUnstuck.x);
+        var uSideSign = angDiff(pitUnstuck.mouthAngle, uOutAng) >= 0 ? 1 : -1;
+        var uStepAng = uOutAng + uSideSign * 0.65;
+        var uStepR = pitUnstuck.wallArcR + pitUnstuck.wallThickR + 75;
+        ai.tx = clamp(pitUnstuck.x + Math.cos(uStepAng) * uStepR, 70, WORLD.w - 70);
+        ai.ty = clamp(pitUnstuck.y + Math.sin(uStepAng) * uStepR, 80, WORLD.h - 80);
+      }
+    } else if (ai.state === "jungle" && ai.jungleTarget && ai.jungleTarget.alive) {
       var ujt = ai.jungleTarget;
       if (ujt.isEpic) {
         var uGoal = steerAroundEpicPit(h, ujt.homeX, ujt.homeY);
@@ -979,11 +1656,14 @@ function updateAI(h, dt) {
     ai.tx = bpD.x; ai.ty = bpD.y;
   }
 
-  if (!towerRetreat && ai.state !== "retreat" && ai.state !== "heal") {
-    var routed = steerAroundEpicPit(h, ai.tx, ai.ty);
-    ai.tx = routed.x;
-    ai.ty = routed.y;
+  if (G.time < (ai.dodgeMoveUntil || 0) && !towerRetreat && ai.state !== "retreat" && ai.state !== "heal") {
+    ai.tx = ai.dodgeTx;
+    ai.ty = ai.dodgeTy;
   }
+  // v1.2 任務 5 補強：全狀態（含 retreat / heal / chase / push / jungle / towerRetreat）全面套用龍坑繞口導航
+  var routed = steerAroundEpicPit(h, ai.tx, ai.ty);
+  ai.tx = routed.x;
+  ai.ty = routed.y;
 
   // 任務四十六防抖：目標點死區 (28px) + 移動施密特觸發遲滯 (38px 開動 / 18px 停步)
   if (towerRetreat || ai.state === "retreat" || ai.state === "heal" ||
@@ -1031,7 +1711,7 @@ function updateAI(h, dt) {
         if (score < bd) { bd = score; target = m; }
       });
       if (!noHeroAggro && !foeStealthed && foe.alive && dist(h, foe) - foe.r <= s.range &&
-          (ai.state === "chase" || foe.hp / foe.maxHp < 0.6 || (!target && !tankingTower) || aiRand() < 0.4))
+          (ai.state === "chase" || hasTowerDiveAdvantage || foe.hp / foe.maxHp < 0.6 || (!target && !tankingTower) || aiRand() < 0.4))
         target = foe;
       if (!target && tankingTower) target = foeTower;
     }

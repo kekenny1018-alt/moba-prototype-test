@@ -634,6 +634,10 @@ function damage(target, amount, source, opts) {
   var type = opts.dmgType || "phys";
   var dealt = amount;
   var preHp = target.hp;
+  // v1.2 任務 5：巨龍之力 Buff 持有者造成的所有傷害 +20%（不含泉水雷射）
+  var hasEpicDmg = !!(source && source.kind === "hero" && G && G.time < (source.epicBuffUntil || 0));
+  var epicDmgMul = (typeof EPIC_CONFIG !== "undefined" && EPIC_CONFIG.heroDmgMul) ? EPIC_CONFIG.heroDmgMul : 1.20;
+  if (hasEpicDmg && !opts.fountain) dealt *= epicDmgMul;
   // 任務三十六鋼鐵長槍：物理傷害命中敵方英雄疊破甲（附傷/持續傷不重複疊）
   if (type === "phys" && target.kind === "hero" && source && source.kind === "hero" &&
       source.team !== target.team && hasItem(source, "steel_spear") &&
@@ -658,10 +662,8 @@ function damage(target, amount, source, opts) {
         return m.alive && m.team === source.team && dist(m, target) <= structureRange(target) + 30;
       });
       if (!hasAllyMinion) dealt *= TOWER_NO_MINION_MUL;
-      var hasEpicSiege = G.time < (source.epicBuffUntil || 0);
-      if (hasEpicSiege) dealt *= 1.25;
-      // 任務四十六/四十七/五十九：英雄對建築單次總傷害上限（TOWER_HERO_HIT_CAP = 外塔 1/8，主傷害+附傷同時間點合併計，無兵線時同步 x0.10；巨龍之力同步 x1.25）
-      var capBase = (hasAllyMinion ? TOWER_HERO_HIT_CAP : TOWER_HERO_HIT_CAP * TOWER_NO_MINION_MUL) * (hasEpicSiege ? 1.25 : 1);
+      // 任務四十六/四十七/五十九：英雄對建築單次總傷害上限（TOWER_HERO_HIT_CAP = 外塔 1/8，主傷害+附傷同時間點合併計，無兵線時同步 x0.10；巨龍之力同步 x1.20）
+      var capBase = (hasAllyMinion ? TOWER_HERO_HIT_CAP : TOWER_HERO_HIT_CAP * TOWER_NO_MINION_MUL) * (hasEpicDmg ? epicDmgMul : 1);
       if (source._structCapAt !== G.time || source._structCapTarget !== target) {
         source._structCapAt = G.time;
         source._structCapTarget = target;

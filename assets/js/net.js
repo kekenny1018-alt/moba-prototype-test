@@ -189,6 +189,8 @@ var NET = window.NET = {
       name: "",
       isBot: false,
       heroId: null,
+      botHeroId: null,
+      aiDiff: null,
       locked: false,
       online: true
     };
@@ -213,6 +215,11 @@ var NET = window.NET = {
     base.isBot = base.type === "bot";
     base.name = base.type === "empty" ? "" : (NET.sanitizeName(s.name) || (base.isBot ? "標準電腦" : (base.team === "spec" ? "裁判" : (base.team === "red" ? "紅方玩家" : "藍方玩家"))));
     base.heroId = (s.heroId && typeof s.heroId === "string") ? s.heroId : null;
+    base.botHeroId = (base.type === "bot" && s.botHeroId && typeof s.botHeroId === "string" &&
+      (typeof ARCHETYPES === "undefined" || ARCHETYPES[s.botHeroId])) ? s.botHeroId : null;
+    base.aiDiff = (base.type === "bot")
+      ? ((s.aiDiff && typeof s.aiDiff === "string" && (typeof DIFFS === "undefined" || DIFFS[s.aiDiff])) ? s.aiDiff : "normal")
+      : null;
     base.locked = !!s.locked;
     base.online = s.online !== false;
     return base;
@@ -691,21 +698,44 @@ var NET = window.NET = {
         });
       }
     }
-    // 再由房主統一隨機抽取所有標準電腦英雄（避免同隊重複、完全不碰 Lockstep PRNG）
+    // 先讓房主預選的電腦英雄保留占位，再由房主統一隨機抽取未指定的電腦英雄
     for (var j = 0; j < COMBAT_SLOT_IDS.length; j++) {
       var sid2 = COMBAT_SLOT_IDS[j];
       var sl2 = NET.slots[sid2];
       if (!sl2 || sl2.type !== "bot") continue;
-      var botHero = pickRandomHeroExcluding(usedByTeam[sl2.team]);
-      usedByTeam[sl2.team].push(botHero);
-      sl2.heroId = botHero;
+      if (!validArch(sl2.botHeroId)) continue;
+      var preHero = sl2.botHeroId;
+      var preDiff = (sl2.aiDiff && (typeof DIFFS === "undefined" || DIFFS[sl2.aiDiff])) ? sl2.aiDiff : "normal";
+      var preName = (typeof DIFFS !== "undefined" && DIFFS[preDiff]) ? (DIFFS[preDiff].label + "電腦") : (sl2.name || "標準電腦");
+      usedByTeam[sl2.team].push(preHero);
+      sl2.heroId = preHero;
       frozenSlots.push({
         slotId: sl2.slotId,
         team: sl2.team,
+        heroId: preHero,
+        isBot: true,
+        aiDiff: preDiff,
+        peerId: null,
+        name: preName
+      });
+    }
+    for (var j2 = 0; j2 < COMBAT_SLOT_IDS.length; j2++) {
+      var sid3 = COMBAT_SLOT_IDS[j2];
+      var sl3 = NET.slots[sid3];
+      if (!sl3 || sl3.type !== "bot" || validArch(sl3.botHeroId)) continue;
+      var botHero = pickRandomHeroExcluding(usedByTeam[sl3.team]);
+      var rndDiff = (sl3.aiDiff && (typeof DIFFS === "undefined" || DIFFS[sl3.aiDiff])) ? sl3.aiDiff : "normal";
+      var rndName = (typeof DIFFS !== "undefined" && DIFFS[rndDiff]) ? (DIFFS[rndDiff].label + "電腦") : (sl3.name || "標準電腦");
+      usedByTeam[sl3.team].push(botHero);
+      sl3.heroId = botHero;
+      frozenSlots.push({
+        slotId: sl3.slotId,
+        team: sl3.team,
         heroId: botHero,
         isBot: true,
+        aiDiff: rndDiff,
         peerId: null,
-        name: sl2.name || "標準電腦"
+        name: rndName
       });
     }
     // 收集裁判觀戰席（絕不放進 matchConfig.slots，不生成英雄、不進獎懲）
@@ -773,18 +803,24 @@ var NET = window.NET = {
     // 禁止把電腦換進裁判席：從裁判席點電腦格時，直接接手該格並清空原裁判席
     if (NET.isSpecSlot(fromSlot.slotId) && toSlot.type === "bot") {
       toSlot.type = fromSlot.type; toSlot.peerId = fromSlot.peerId; toSlot.name = fromSlot.name;
-      toSlot.isBot = false; toSlot.online = fromSlot.online;
+      toSlot.isBot = false; toSlot.botHeroId = null; toSlot.aiDiff = null; toSlot.online = fromSlot.online;
       NET.slots[fromSlot.slotId] = makeSlotObj(fromSlot.slotId);
       broadcastLobbyState();
       return true;
     }
-    // 直接互換兩人／兩單位佔位資料（保留各格固定 slotId 與 team）
+    // 直接互換兩人／兩單位佔位資料（保留各格固定 slotId 與 team；與電腦格互換時清空電腦預選）
+    var hadBot = (fromSlot.type === "bot" || toSlot.type === "bot");
     var tmpType = fromSlot.type, tmpPid = fromSlot.peerId, tmpName = fromSlot.name;
     var tmpBot = fromSlot.isBot, tmpOnline = fromSlot.online;
     fromSlot.type = toSlot.type; fromSlot.peerId = toSlot.peerId; fromSlot.name = toSlot.name;
     fromSlot.isBot = toSlot.isBot; fromSlot.online = toSlot.online;
     toSlot.type = tmpType; toSlot.peerId = tmpPid; toSlot.name = tmpName;
     toSlot.isBot = tmpBot; toSlot.online = tmpOnline;
+    if (hadBot) {
+      fromSlot.botHeroId = null; toSlot.botHeroId = null;
+      fromSlot.aiDiff = fromSlot.type === "bot" ? "normal" : null;
+      toSlot.aiDiff = toSlot.type === "bot" ? "normal" : null;
+    }
     broadcastLobbyState();
     return true;
   }
@@ -821,6 +857,8 @@ var NET = window.NET = {
         sl.isBot = true;
         sl.peerId = null;
         sl.name = "標準電腦";
+        sl.botHeroId = null;
+        sl.aiDiff = "normal";
         sl.locked = true;
         sl.online = true;
       }
@@ -870,6 +908,8 @@ var NET = window.NET = {
     slot.type = "human";
     slot.peerId = pid;
     slot.isBot = false;
+    slot.botHeroId = null;
+    slot.aiDiff = null;
     slot.name = cleanName || (slot.team === "spec" ? "裁判" : (slot.team === "red" ? "紅方玩家" : "藍方玩家"));
     slot.locked = false;
     slot.online = true;
@@ -1210,12 +1250,12 @@ var NET = window.NET = {
       NET.clientHero = "ranged";
       NET.slots = makeDefaultSlots();
       // 預設 3v3 + 2 裁判席：房主在 B1，B2/B3/R1/R2/R3 放標準電腦，S1/S2 空位
-      NET.slots.B1 = { slotId: "B1", team: "blue", type: "human", peerId: "host", name: cleanHostName, isBot: false, heroId: null, locked: false, online: true };
-      NET.slots.B2 = { slotId: "B2", team: "blue", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
-      NET.slots.B3 = { slotId: "B3", team: "blue", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
-      NET.slots.R1 = { slotId: "R1", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
-      NET.slots.R2 = { slotId: "R2", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
-      NET.slots.R3 = { slotId: "R3", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, locked: true, online: true };
+      NET.slots.B1 = { slotId: "B1", team: "blue", type: "human", peerId: "host", name: cleanHostName, isBot: false, heroId: null, botHeroId: null, aiDiff: null, locked: false, online: true };
+      NET.slots.B2 = { slotId: "B2", team: "blue", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, botHeroId: null, aiDiff: "normal", locked: true, online: true };
+      NET.slots.B3 = { slotId: "B3", team: "blue", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, botHeroId: null, aiDiff: "normal", locked: true, online: true };
+      NET.slots.R1 = { slotId: "R1", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, botHeroId: null, aiDiff: "normal", locked: true, online: true };
+      NET.slots.R2 = { slotId: "R2", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, botHeroId: null, aiDiff: "normal", locked: true, online: true };
+      NET.slots.R3 = { slotId: "R3", team: "red", type: "bot", peerId: null, name: "標準電腦", isBot: true, heroId: null, botHeroId: null, aiDiff: "normal", locked: true, online: true };
       NET.slots.S1 = makeSlotObj("S1");
       NET.slots.S2 = makeSlotObj("S2");
       NET.status = "creating";
@@ -1396,8 +1436,26 @@ var NET = window.NET = {
     sl.isBot = true;
     sl.peerId = null;
     sl.name = "標準電腦";
+    sl.botHeroId = null;
+    sl.aiDiff = "normal";
     sl.locked = true;
     sl.online = true;
+    broadcastLobbyState();
+    return true;
+  };
+
+  NET.setBotHero = function (slotId, heroId) {
+    if (NET.mode !== "host" || NET.roomLocked || NET.isSpecSlot(slotId)) return false;
+    if (NET.status !== "waiting" && NET.status !== "connected") return false;
+    var sl = NET.slots[slotId];
+    if (!sl || sl.type !== "bot") return false;
+    if (!heroId || heroId === "random") {
+      sl.botHeroId = null;
+    } else if (typeof ARCHETYPES !== "undefined" && ARCHETYPES[heroId]) {
+      sl.botHeroId = heroId;
+    } else {
+      return false;
+    }
     broadcastLobbyState();
     return true;
   };
@@ -1408,6 +1466,20 @@ var NET = window.NET = {
     var sl = NET.slots[slotId];
     if (!sl || sl.type !== "bot") return false;
     NET.slots[slotId] = makeSlotObj(slotId);
+    broadcastLobbyState();
+    return true;
+  };
+
+  NET.setBotDiff = function (slotId, diffKey) {
+    if (NET.mode !== "host" || NET.roomLocked || NET.isSpecSlot(slotId)) return false;
+    if (NET.status !== "waiting" && NET.status !== "connected") return false;
+    var sl = NET.slots[slotId];
+    if (!sl || sl.type !== "bot") return false;
+    var valid = (typeof DIFFS !== "undefined") ? !!DIFFS[diffKey]
+      : (["easy", "normal", "hard", "expert"].indexOf(diffKey) >= 0);
+    if (!valid) return false;
+    sl.aiDiff = diffKey;
+    sl.name = (typeof DIFFS !== "undefined" && DIFFS[diffKey]) ? (DIFFS[diffKey].label + "電腦") : "標準電腦";
     broadcastLobbyState();
     return true;
   };

@@ -877,6 +877,27 @@ function drawMinion(m, now) {
   var bob = m.moving ? Math.abs(Math.sin(m.walkPhase)) * 3 : 0;
   ctx.fillStyle = "rgba(0,0,0,.26)";
   ctx.beginPath(); ctx.ellipse(m.x + 3, m.y + m.r * 0.85, m.r * 0.95, m.r * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+  if (m.epicBuffed) {
+    var ePulse = 0.55 + Math.sin(now * 6 + (m.walkPhase || 0)) * 0.22;
+    var eRx = m.r * 1.28, eRy = m.r * 0.52;
+    ctx.save();
+    ctx.fillStyle = "rgba(250,204,21," + (ePulse * 0.24).toFixed(3) + ")";
+    ctx.beginPath(); ctx.ellipse(m.x, m.y + m.r * 0.72, eRx, eRy, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(253,224,71," + (0.65 + ePulse * 0.30).toFixed(3) + ")";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(m.x, m.y + m.r * 0.72, eRx, eRy, 0, 0, Math.PI * 2); ctx.stroke();
+    if (!LOW_FX) {
+      for (var gi = 0; gi < 2; gi++) {
+        var ga = now * 2.8 + gi * Math.PI;
+        var gx = m.x + Math.cos(ga) * eRx, gy = m.y + m.r * 0.72 + Math.sin(ga) * eRy;
+        ctx.fillStyle = "#fef08a";
+        ctx.beginPath();
+        ctx.moveTo(gx, gy - 4); ctx.lineTo(gx + 3, gy); ctx.lineTo(gx, gy + 4); ctx.lineTo(gx - 3, gy);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
   ctx.save(); ctx.translate(m.x, m.y - bob);
   if (m.type === "caster") {
     ctx.fillStyle = col.dark;
@@ -932,6 +953,11 @@ function drawMinion(m, now) {
   ctx.restore();
   var mBarW = m.type === "siege" ? 56 : 38;
   drawBar(m.x, m.y - m.r - 17, mBarW, 6, m.hp / m.maxHp, hpBarColor(m.team, "minion"), now);   // 任務十八：我方小兵綠 #16a34a、敵方紅 #dc2626
+  if (m.epicBuffed) {
+    ctx.strokeStyle = "rgba(253,224,71,0.92)";
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(m.x - mBarW / 2 - 0.5, m.y - m.r - 17.5, mBarW + 1, 7);
+  }
   if (m.shield > 0 && G.time < (m.shieldUntil || 0)) {   // 任務二十六碧姬 E 護盾段（對齊長方條）
     ctx.fillStyle = "rgba(187,247,208,.95)";
     var mbx = m.x - mBarW / 2;

@@ -2515,6 +2515,31 @@
 }
 .lobby-seat-btn.is-add { border-color: rgba(74, 222, 128, .55); color: #bbf7d0; background: rgba(20, 83, 45, .5); }
 .lobby-seat-btn.is-rm { border-color: rgba(251, 113, 133, .55); color: #fecdd3; background: rgba(127, 29, 29, .5); }
+.lobby-bot-controls {
+  display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap;
+}
+.lobby-bot-hero-sel {
+  max-width: 102px; padding: 2px 5px; border-radius: 7px; font-size: 11px; font-weight: 800;
+  background: rgba(15, 23, 42, .92); color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, .5); font-family: inherit; cursor: pointer;
+}
+.lobby-bot-hero-sel:focus-visible { outline: 2px solid #ffd97a; outline-offset: 1px; }
+.lobby-bot-diff-sel {
+  max-width: 58px; padding: 2px 4px; border-radius: 7px; font-size: 11px; font-weight: 800;
+  background: rgba(15, 23, 42, .92); color: #fde68a;
+  border: 1px solid rgba(250, 204, 21, .45); font-family: inherit; cursor: pointer;
+}
+.lobby-bot-diff-sel:focus-visible { outline: 2px solid #ffd97a; outline-offset: 1px; }
+.lobby-bot-hero-tag {
+  font-size: 10.5px; font-weight: 800; color: #e2e8f0;
+  padding: 2px 6px; border-radius: 6px; background: rgba(30, 41, 59, .78);
+  border: 1px solid rgba(148, 163, 184, .35); white-space: nowrap;
+}
+.lobby-bot-diff-tag {
+  font-size: 10.5px; font-weight: 800; color: #fde68a;
+  padding: 2px 6px; border-radius: 6px; background: rgba(120, 53, 15, .36);
+  border: 1px solid rgba(250, 204, 21, .4); white-space: nowrap;
+}
 .lobby-warn-bar {
   padding: 7px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 800; text-align: center;
   background: rgba(15, 23, 42, .75); border: 1px solid rgba(148, 163, 184, .3); color: #e2e8f0;
@@ -2529,6 +2554,11 @@
 :where(html.layout-phone) .lobby-seat-role { font-size: 10px; }
 :where(html.layout-phone) .lobby-seat-foot { min-height: 20px; }
 :where(html.layout-phone) .lobby-seat-btn { padding: 2px 7px; font-size: 10px; }
+:where(html.layout-phone) .lobby-bot-controls { gap: 3px; }
+:where(html.layout-phone) .lobby-bot-hero-sel { max-width: 78px; padding: 1px 3px; font-size: 9.5px; }
+:where(html.layout-phone) .lobby-bot-diff-sel { max-width: 48px; padding: 1px 2px; font-size: 9.5px; }
+:where(html.layout-phone) .lobby-bot-hero-tag { font-size: 9.5px; padding: 1px 4px; }
+:where(html.layout-phone) .lobby-bot-diff-tag { font-size: 9.5px; padding: 1px 4px; }
 :where(html.layout-phone) .lobby-warn-bar { padding: 5px 8px; font-size: 10.5px; }
 :where(html.layout-phone) .lobby-mode-pill { font-size: 10.5px; padding: 3px 8px; }
 :where(html.layout-tablet) .lobby-seat-card { padding: 7px 10px; }

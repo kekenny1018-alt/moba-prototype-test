@@ -114,16 +114,22 @@ function recommendedItems(h) {
   }
   var order = (REC_ORDER[h.archetype] || REC_ORDER.ranged).slice();
   // 依對手類型動態調整：對法師推魔防、對物理推物防、對坦克推穿透/重傷
-  var foe = null;
-  if (typeof G !== "undefined" && G && G.heroes)
-    foe = G.heroes.filter(function (o) { return o && o.team !== h.team; })[0];
-  if (foe) {
+  var foes = (typeof G !== "undefined" && G && G.heroes)
+    ? G.heroes.filter(function (o) { return o && o.team !== h.team; })
+    : [];
+  if (foes.length > 0) {
     var counter = null;
-    // 克制推薦（新裝池）：對法師魔防鞋/仙靈、對坦克混沌/鋼鐵長槍、對物理物防鞋/護衛軍
-    if (foe.archetype === "mage" || foe.archetype === "peach" || foe.archetype === "samus")
+    // v1.2 任務 5：克制推薦檢查敵方全隊（不再只看第 0 格）
+    var hasApFoe = foes.some(function (f) {
+      return f.archetype === "mage" || f.archetype === "peach" || f.archetype === "samus";
+    });
+    var hasTankFoe = foes.some(function (f) {
+      return f.archetype === "tank" || f.archetype === "kong";
+    });
+    if (hasApFoe)
       counter = (h.archetype === "tank" || h.archetype === "melee" || h.archetype === "kong")
         ? "fairy_pendant" : "mr_boots";
-    else if (foe.archetype === "tank" || foe.archetype === "kong")
+    else if (hasTankFoe)
       counter = (h.archetype === "mage" || h.archetype === "samus" || h.archetype === "peach")
         ? "chaos" : "steel_spear";
     else
@@ -259,6 +265,7 @@ function newGameState(diffKey, heroId) {
     waveTimer: 2.2, waveCount: 0,
     heroes: [], minions: [], structures: [], monsters: [], monster: null,
     epic: { pitIndex: 0, nextSpawnAt: 120, kills: 0, teamKills: { blue: 0, red: 0 }, initialized: false }, epicMonster: null,
+    aiTeamPlan: { blue: null, red: null },
     projectiles: [], pickups: [],   // 任務二十六：碧姬大桃子拾取物；任務五十三：6 組野怪陣列；v1.1-e：輪替史詩野怪
     particles: [], texts: [], aoes: [], fountainBeams: [], fountainTimer: 0.25,
     kills: { blue: 0, red: 0 },
@@ -377,8 +384,6 @@ function heroStats(h) {
   var arch = ARCHETYPES[h.archetype];
   var d = (h.isPlayer || (typeof G !== "undefined" && G && G.online)) ? { hpMul: 1, adMul: 1, skillMul: 1 } : G.diff;
   var hasBuff = typeof G !== "undefined" && G && G.time < h.blueBuffUntil;
-  var hasEpicBuff = typeof G !== "undefined" && G && G.time < (h.epicBuffUntil || 0);
-  var epicOoc = hasEpicBuff && (G.time - (h.lastCombatAt || -99) >= 4.0) && (G.time - (h.lastDamagedAt || -99) >= 4.0);
   // 任務二十：成長步長 lvStep=(level-1)*0.72（Lv1 不變、Lv18 共 12.24 步，
   // 比舊 Lv12 的 11 步高約 11%，保留任務十九裝備差距不被基礎屬性蓋過）
   var lvStep = (h.level - 1) * 0.72;
@@ -432,8 +437,7 @@ function heroStats(h) {
           return a.kind === "sheikSmoke" && a.source === h &&
             distXY(h.x, h.y, a.x, a.y) <= a.r;
         })) ? 0.14 : 0) +
-      ((h.archetype === "assassin" && h.yoneE) ? 0.22 : 0) +
-      (epicOoc ? 0.15 : 0)) +
+      ((h.archetype === "assassin" && h.yoneE) ? 0.22 : 0)) +
       (h.bonusSpeedFlat || 0)) *
       ((h.archetype === "kong" && h.kongChargingQ) ? 0.65 :
        ((h.archetype === "samus" && h.samusChargingQ)
@@ -452,7 +456,7 @@ function heroStats(h) {
     tenacity: Math.min(0.40, (h.bonusTenacity || 0) +
       ((typeof G !== "undefined" && G && G.time < (h.tenacityUntil || 0)) ? 0.25 : 0)),
     skillMul: d.skillMul,
-    cdr: Math.min(0.5, h.bonusCdr + lifeCdr + (hasBuff ? 0.15 : 0) + (hasEpicBuff ? 0.10 : 0))
+    cdr: Math.min(0.5, h.bonusCdr + lifeCdr + (hasBuff ? 0.15 : 0))
   };
 }
 function refreshHero(h, keepRatio) {
@@ -634,6 +638,7 @@ function setupCustomWorld(matchConfig, localPeerId) {
     h.slotId = sl.slotId;
     h.peerId = sl.peerId || null;
     h.isBot = !!sl.isBot;
+    h.aiDiff = h.isBot ? ((sl.aiDiff && DIFFS[sl.aiDiff]) ? sl.aiDiff : diffKey) : null;
     h.playerName = sl.name || (sl.isBot ? "標準電腦" : "");
     h.spawnX = sp.x;
     h.spawnY = sp.y;
@@ -748,8 +753,8 @@ function spawnWave() {
         kind: "minion", type: type, team: team,
         x: sp.x, y: sp.y,
         laneOff: laneOff, r: base.r,
-        hp: base.hp * hpScale, maxHp: base.hp * hpScale,
-        ad: base.ad * adScale, range: base.range, speed: base.speed,
+        hp: base.hp * hpScale, maxHp: base.hp * hpScale, baseMaxHp: base.hp * hpScale,
+        ad: base.ad * adScale, baseAd: base.ad * adScale, epicBuffed: false, range: base.range, speed: base.speed,
         goldValue: base.gold,
         xpValue: Math.round(base.xp * (1 + Math.min(10, G.time / 60) * 0.06)),
         atkCd: nextRand() * 0.4, alive: true, flash: 0,
