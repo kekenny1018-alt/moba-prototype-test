@@ -389,7 +389,7 @@ function makeHero(team, archetype, x, y, isPlayer) {
     // 任務十一被動計時器/層數（makeHero 初始化、死亡/復活 resetPassiveState 重置；
     // 刺客暗影獵殺與猩猩鋼鐵蠻力為即時計算，無欄位）
     rangedStacks: 0, rangedStackUntil: 0,   // 遊俠疾風連射：專注層數/到期
-    meleePassiveUntil: 0,                   // 劍士連斬劍意：技能後強化普攻窗口
+    meleePassiveUntil: 0, meleePassiveCdUntil: 0,   // 劍士連斬劍意：技能後強化普攻窗口＋2.5s 內建冷卻
     magePassiveCdUntil: 0,                  // 法師秘法共鳴：觸發冷卻
     tankPassiveCdUntil: 0,                  // 坦克堅毅護壁：觸發冷卻
     // 任務十森喜鋼專用狀態（開局/復活/死亡重置歸零）
@@ -401,7 +401,7 @@ function makeHero(team, archetype, x, y, isPlayer) {
     peachPassiveCd: 0, peachDash: null, peachChannelR: null,
     // 任務二十八薩姆斯：被動冷卻/強化普攻（死亡重置）、Q 蓄能（獨立於森喜鋼）、R 雷射狀態
     samusPassiveCd: 0, samusEmpoweredAtk: false, samusEmpoweredUntil: 0,
-    samusChargingQ: false, samusChargeTime: 0, samusHoldTime: 0, samusMaxCharge: 1.25,
+    samusChargingQ: false, samusChargeTime: 0, samusHoldTime: 0, samusMaxCharge: 0.90,
     samusChargeAngle: null, samusFullNotified: false, samusBeam: null, samusMissileSide: 1,   // 任務六十七：蓄力 1.1->1.25
     // 任務三十二火狐：被動連攜窗/內建冷卻、Q 三連、W 幻影、E 反射罩、R 編隊（死亡/復活重置）
     foxComboUntil: 0, foxPassiveCd: 0, foxAtkSpdUntil: 0, foxReflectPct: 0, foxTripleRank: 1,
@@ -509,7 +509,7 @@ function heroStats(h) {
       (h.bonusSpeedFlat || 0)) *
       ((h.archetype === "kong" && h.kongChargingQ) ? 0.65 :
        ((h.archetype === "samus" && h.samusChargingQ)
-         ? ((h.samusChargeTime || 0) >= (h.samusMaxCharge || 1.25) ? 0.75 : 0.80) : 1)),   // 任務六十七：薩姆斯蓄能 1.25s
+         ? ((h.samusChargeTime || 0) >= (h.samusMaxCharge || 0.90) ? 0.85 : 0.88) : 1)),   // v1.2 任務 8：薩姆斯蓄能 0.90s、移速 0.88x/0.85x
     range: arch.range +
       ((typeof G !== "undefined" && G && G.time < (h.overloadUntil || 0)) ? 35 : 0),
     armor: Math.min(0.65, arch.armor + (arch.armorGrowth || 0) * lvStep + h.bonusArmor + extremeDef + aegisDefBonus),
@@ -558,7 +558,7 @@ function hasSuperArmor(u) { return !!(u && u.kind === "hero" && G && (G.time < (
 function resetPassiveState(h) {
   if (!h) return;
   h.rangedStacks = 0; h.rangedStackUntil = 0;
-  h.meleePassiveUntil = 0;
+  h.meleePassiveUntil = 0; h.meleePassiveCdUntil = 0;
   h.magePassiveCdUntil = 0;
   h.tankPassiveCdUntil = 0;
   h.peachPassiveCd = 0;   // 任務二十六/二十七：死亡/復活重置碧姬被動冷卻

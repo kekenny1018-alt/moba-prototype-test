@@ -667,20 +667,66 @@ function updateAI(h, dt) {
       ai.kongReleaseAt = 0;
     }
   }
-  // v1.2 任務 5 收尾：薩姆斯 Q 邊走邊蓄滿，滿蓄見敵即放、貼臉威脅立即釋放反打
+  // v1.2 任務 8：薩姆斯 Q 蓄力控制（高蓄力 >=85% 瞄準發射、超時轉打小兵/野怪或平靜取消、絕不朝空氣盲射）
   if (h.archetype === "samus" && h.samusChargingQ) {
-    var sFull = (h.samusChargeTime || 0) >= (h.samusMaxCharge || 1.25) - 0.02;
-    var sCloseFoes = getVisibleEnemiesNear(h.team, h.x, h.y, 200);
-    var sInRangeFoe = !!(foe && foe.alive && !foeStealthed && dist(h, knownFoe) <= 435);
-    var shouldReleaseSamus = (sCloseFoes.length > 0) || (sFull && sInRangeFoe) ||
-      (sFull && (h.samusHoldTime || 0) >= 2.2) ||
-      (ai.samusReleaseAt && G.time >= ai.samusReleaseAt);
-    if (shouldReleaseSamus) {
-      var sAimTarget = sCloseFoes.length > 0 ? sCloseFoes[0] : (sInRangeFoe ? knownFoe : null);
-      var relAng = sAimTarget
-        ? Math.atan2(sAimTarget.y - h.y, sAimTarget.x - h.x) + (aiRand() * 2 - 1) * (diff.aimErr || 0.15)
-        : null;
-      samusReleaseCharge(h, relAng);
+    var sMax = h.samusMaxCharge || 0.90;
+    var sRatio = clamp((h.samusChargeTime || 0) / sMax, 0, 1);
+    var sReady = sRatio >= 0.85;
+    var sFull = sRatio >= 0.98;
+    var sEnemies220 = getVisibleEnemiesNear(h.team, h.x, h.y, 220);
+    var sEnemies420 = getVisibleEnemiesNear(h.team, h.x, h.y, 420);
+    var sHeroTarget = null;
+    if (foe && foe.alive && !foeStealthed && dist(h, knownFoe) <= 435) {
+      sHeroTarget = { x: knownFoe.x, y: knownFoe.y, hp: foe.hp, _velX: foe._velX || 0, _velY: foe._velY || 0 };
+    } else {
+      var sHeroPool = getVisibleEnemiesNear(h.team, h.x, h.y, 435);
+      if (sHeroPool.length > 0) {
+        var lowHero = sHeroPool[0];
+        for (var shi = 1; shi < sHeroPool.length; shi++) {
+          if (sHeroPool[shi].hp < lowHero.hp) lowHero = sHeroPool[shi];
+        }
+        sHeroTarget = lowHero;
+      }
+    }
+    var samusLeadAngle = function (tgt) {
+      var leadT = clamp(dist(h, tgt) / 720, 0, 0.45);
+      var lx = tgt.x + (tgt._velX || 0) * leadT;
+      var ly = tgt.y + (tgt._velY || 0) * leadT;
+      return Math.atan2(ly - h.y, lx - h.x) + (aiRand() * 2 - 1) * (diff.aimErr || 0.15);
+    };
+    var sHpPct = h.hp / Math.max(1, h.maxHp);
+    var estQDmg = (210 + 0.42 * heroStats(h).ap + sRatio * (420 + 0.66 * heroStats(h).ap)) * skillRankMul(h, "q") * 0.85;
+    var canKillWithQ = !!(sHeroTarget && sHeroTarget.hp <= estQDmg);
+    if (sRatio < 0.85 && sEnemies420.length >= 2 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana) {
+      interruptSamusCharge(h);
+    } else if (sHpPct < 0.25 && sEnemies220.length > 0) {
+      if (sHeroTarget) samusReleaseCharge(h, samusLeadAngle(sHeroTarget));
+      else interruptSamusCharge(h);
+      ai.samusReleaseAt = 0;
+    } else if (canKillWithQ || (sReady && sHeroTarget)) {
+      samusReleaseCharge(h, samusLeadAngle(sHeroTarget));
+      ai.samusReleaseAt = 0;
+    } else if (sFull && ((h.samusHoldTime || 0) >= 2.2 || (ai.samusReleaseAt && G.time >= ai.samusReleaseAt))) {
+      var sUnit = null, sUnitD = 435;
+      for (var smi = 0; smi < G.minions.length; smi++) {
+        var sm = G.minions[smi];
+        if (!sm.alive || sm.team === h.team) continue;
+        var smd = dist(h, sm);
+        if (smd < sUnitD) { sUnitD = smd; sUnit = sm; }
+      }
+      if (!sUnit && G.monsters) {
+        for (var sji = 0; sji < G.monsters.length; sji++) {
+          var sj = G.monsters[sji];
+          if (!sj || !sj.alive) continue;
+          var sjd = dist(h, sj);
+          if (sjd < sUnitD) { sUnitD = sjd; sUnit = sj; }
+        }
+      }
+      if (sUnit) {
+        samusReleaseCharge(h, Math.atan2(sUnit.y - h.y, sUnit.x - h.x));
+      } else {
+        interruptSamusCharge(h);
+      }
       ai.samusReleaseAt = 0;
     }
   }
@@ -729,6 +775,8 @@ function updateAI(h, dt) {
   var arch = h.archetype;
   var meleeLike = isMeleeLike(h);
   function tryAiCast(key, aimObj) {
+    if (key === "q" && h.archetype === "samus" && h.samusChargingQ) return false;
+    if (key === "q" && h.archetype === "kong" && h.kongChargingQ) return false;
     if (G.time < (ai.nextSkillAt || 0)) return false;
     if (castSkill(h, key, aimObj)) {
       ai.nextSkillAt = G.time + (diff.comboDelay || 0);
@@ -1103,7 +1151,7 @@ function updateAI(h, dt) {
           dist(h, jt) < (meleeLike ? 175 : 460)) {
         if (tryAiCast("q", { angle: Math.atan2(jt.y - h.y, jt.x - h.x),
                             x: jt.x, y: jt.y }) && arch === "samus")
-          ai.samusReleaseAt = G.time + (diff.samusCharge || 0.75);
+          ai.samusReleaseAt = G.time + (h.samusMaxCharge || 0.90) + 0.15;
       }
       if (arch === "tank" && hpRatio < 0.75 && h.cds.w <= 0 && h.mp >= skillDef(h,'w').mana)
         tryAiCast("w", { angle: h.facing, x: h.x, y: h.y });
@@ -1251,9 +1299,10 @@ function updateAI(h, dt) {
         if (kongStartCharge(h)) ai.kongReleaseAt = G.time + (h.kongMaxCharge || 1.4) + 0.05;
       } else if (arch === "samus" && !h.samusChargingQ && !h.samusBeam &&
           h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana &&
-          getVisibleEnemiesNear(h.team, h.x, h.y, 195).length === 0 &&
-          (!foe.alive || foeStealthed || dist(h, knownFoe) > 195)) {
-        if (samusStartCharge(h, h.facing)) ai.samusReleaseAt = G.time + (h.samusMaxCharge || 1.25) + 2.4;
+          getVisibleEnemiesNear(h.team, h.x, h.y, 220).length === 0 &&
+          (getVisibleEnemiesNear(h.team, h.x, h.y, 620).length > 0 ||
+           G.minions.some(function (m) { return m.alive && m.team === enemyTeam && dist(h, m) <= 520; }))) {
+        if (samusStartCharge(h, h.facing)) ai.samusReleaseAt = G.time + (h.samusMaxCharge || 0.90) + 2.2;
       }
     }
     // 施放技能（依定位與難度 comboDelay 節奏；草叢/迷霧不可見時不主動施放）
@@ -1309,7 +1358,7 @@ function updateAI(h, dt) {
           tryAiCast("r", aimAtPlayer());
         else if (dP <= 335 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana && aiRand() < 0.92)
           tryAiCast("w", aimAtPlayer());
-        else if (dP <= 275 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana && aiRand() < 0.92)
+        else if (dP <= 300 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana && aiRand() < 0.92)
           tryAiCast("q", aimAtPlayer());
         if ((dP <= 240 || getVisibleEnemiesNear(h.team, h.x, h.y, 240).length > 0) &&
             h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
@@ -1398,21 +1447,30 @@ function updateAI(h, dt) {
           if (healTarget)
             tryAiCast("q", { angle: Math.atan2(healTarget.y - h.y, healTarget.x - h.x), x: healTarget.x, y: healTarget.y });
         }
-      } else if (!noHeroAggro && arch === "samus" && !h.samusChargingQ) {
-        // 薩姆斯：W 拉開、E 高頻消耗、非貼臉邊走邊蓄 Q、R 等 Q/E 打完或殘血/多人收割
-        if (dP <= 170 && (hpRatio < 0.65 || dP <= 115) && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
-          tryAiCast("w", { angle: Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x), x: h.x, y: h.y });
-        if (!h.samusChargingQ && !h.samusBeam && dP <= 400 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
-          tryAiCast("e", aimAtPlayer());
-        if (!h.samusChargingQ && !h.samusBeam && dP <= 420 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana) {
-          if (samusStartCharge(h, aimAtPlayer().angle)) {
-            ai.samusReleaseAt = G.time + (dP <= 180 ? 0.25 : ((h.samusMaxCharge || 1.25) + 0.35));
+      } else if (!noHeroAggro && arch === "samus") {
+        // v1.2 任務 8 薩姆斯：解放 R（<=420 含近身反打）、貼臉 <=220 禁蓄 Q 優先 E/W 拉開
+        var samusEnemiesInR = getVisibleEnemiesNear(h.team, h.x, h.y, 420).length;
+        var samusRCond = (samusEnemiesInR >= 2) || (foeHpPct < 0.65) ||
+          ((h.cds.q > 0 || h.cds.e > 0) && hpRatio > 0.30);
+        if (!h.samusBeam && dP <= 420 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana && samusRCond) {
+          if (!h.samusChargingQ) {
+            tryAiCast("r", aimAtPlayer());
+          } else if (((h.samusChargeTime || 0) / (h.samusMaxCharge || 0.90)) < 0.85 && samusEnemiesInR >= 2) {
+            interruptSamusCharge(h);
+            tryAiCast("r", aimAtPlayer());
           }
         }
-        var samusRReady = (h.cds.q > 0 && h.cds.e > 0) || foeHpPct < 0.45 ||
-          getVisibleEnemiesNear(h.team, h.x, h.y, 410).length >= 2;
-        if (samusRReady && dP <= 400 && dP > 140 && h.cds.r <= 0 && h.mp >= skillDef(h, "r").mana)
-          tryAiCast("r", aimAtPlayer());
+        if (!h.samusChargingQ && !h.samusBeam) {
+          if (dP <= 400 && h.cds.e <= 0 && h.mp >= skillDef(h, "e").mana)
+            tryAiCast("e", aimAtPlayer());
+          if (dP <= 220 && (hpRatio < 0.72 || dP <= 165) && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
+            tryAiCast("w", { angle: Math.atan2(h.y - knownFoe.y, h.x - knownFoe.x), x: h.x, y: h.y });
+          if (!h.samusChargingQ && !h.samusBeam && dP > 220 && dP <= 430 && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana) {
+            if (samusStartCharge(h, aimAtPlayer().angle)) {
+              ai.samusReleaseAt = G.time + (h.samusMaxCharge || 0.90) + 1.6;
+            }
+          }
+        }
       } else if (!noHeroAggro && arch === "fox") {
         // 火狐：高頻 Q 穿插普攻、W 逃生/收頭、E 換血護盾、R 可開戰或清兵
         if (dP <= 165 && hpRatio < 0.55 && h.cds.w <= 0 && h.mp >= skillDef(h, "w").mana)
@@ -1484,8 +1542,9 @@ function updateAI(h, dt) {
         cx /= waveNear.length; cy /= waveNear.length;
         var waveAim = { angle: Math.atan2(cy - h.y, cx - h.x), x: cx, y: cy };
         if ((dP > 240 || enemyMinionsNearMyTower || yoneNeedQStack) && h.cds.q <= 0 && h.mp >= skillDef(h, "q").mana &&
+            (arch !== "samus" || getVisibleEnemiesNear(h.team, h.x, h.y, 220).length === 0) &&
             (!meleeLike || arch === "assassin" || arch === "sheik" || waveNear.some(function (m) { return dist(h, m) < (skillDef(h, "q").aimRadius || 190); }))) {
-          if (tryAiCast("q", waveAim) && arch === "samus") ai.samusReleaseAt = G.time + 0.6;
+          if (tryAiCast("q", waveAim) && arch === "samus") ai.samusReleaseAt = G.time + (h.samusMaxCharge || 0.90) + 0.15;
         } else if ((arch === "ranged" || arch === "mage" || arch === "melee" || arch === "peach" || arch === "samus") &&
             waveNear.length >= 2 && (dP > 220 || enemyMinionsNearMyTower) &&
             h.cds.w <= 0 && h.mp >= Math.max(skillDef(h, "w").mana, h.maxMp * 0.28) &&
@@ -1494,7 +1553,7 @@ function updateAI(h, dt) {
         } else if ((arch === "kong" || arch === "fox" || arch === "melee" || arch === "samus") &&
             (waveNear.length >= 3 || (enemyMinionsNearMyTower && waveNear.length >= 2)) &&
             dP > 320 && h.cds.e <= 0 && h.mp >= Math.max(skillDef(h, "e").mana, h.maxMp * 0.35)) {
-          if (tryAiCast("e", waveAim) && arch === "samus") ai.samusReleaseAt = G.time + 0.6;
+          tryAiCast("e", waveAim);
         }
       }
       if (arch === "fox" && h.cds.q <= 0 && h.mp >= skillDef(h,'q').mana &&
@@ -1541,9 +1600,9 @@ function updateAI(h, dt) {
           if (md2 <= sReach - 12 && md2 < tmDist) { tmDist = md2; towerMinion = mm; }
         }
         var castTarget = towerMinion || (pokeSafeTarget && dist(h, pokeSafeTarget) <= sReach - 12 ? pokeSafeTarget : null);
-        if (castTarget) {
+        if (castTarget && (sKey !== "q" || arch !== "samus" || getVisibleEnemiesNear(h.team, h.x, h.y, 220).length === 0)) {
           if (tryAiCast(sKey, { angle: Math.atan2(castTarget.y - h.y, castTarget.x - h.x), x: castTarget.x, y: castTarget.y })) {
-            if (sKey === "q" && arch === "samus") ai.samusReleaseAt = G.time + 0.6;
+            if (sKey === "q" && arch === "samus") ai.samusReleaseAt = G.time + (h.samusMaxCharge || 0.90) + 0.15;
             break;
           }
         }

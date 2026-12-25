@@ -84,7 +84,7 @@ var REC_ORDER = {
   assassin: ["cdr_boots", "break_spear", "omni_weapon", "king_sword", "muramasa", "death_scythe", "steel_spear", "soul_blade", "satan"],
   kong: ["mr_boots", "flame_armor", "steel_spear", "paladin_shield", "longevity", "nirvana", "fairy_pendant", "druid_armor", "guard_shield", "thornmail", "satan", "death_scythe"],
   peach: ["cdr_boots", "blessing_staff", "frostheart", "extreme_cold", "aegis_emblem", "nirvana", "life_staff", "fairy_pendant", "burst_staff", "demon_smile", "soul_record", "paladin_shield", "longevity"],
-  samus: ["mpen_boots", "demon_smile", "life_staff", "crown", "chaos", "nirvana", "holy_codex", "burst_staff", "frostheart", "soul_record"],
+  samus: ["mpen_boots", "burst_staff", "demon_smile", "crown", "chaos", "nirvana", "life_staff", "holy_codex", "frostheart", "soul_record"],
   fox: ["atkspd_boots", "holy_sword", "hurricane", "morning_bow", "king_sword", "death_scythe", "dragon_sword", "omni_weapon", "fury_hammer"],
   sheik: ["cdr_boots", "break_spear", "omni_weapon", "king_sword", "muramasa", "death_scythe", "steel_spear", "soul_blade", "satan"]
 };
@@ -111,51 +111,51 @@ var ARCHETYPES = {
   melee: {
     // 任務九重設計：技能連段銜接（E 附標記 → Q 定身 → 普攻/W → R 收尾）
     id: "melee", role: "近戰鬥士", buildRole: "fighter", threatTags: [], blueName: "蒼藍劍士", redName: "緋紅劍士", icon: "🗡️",
-    hp: 3600, hpGrowth: 342, mp: 450, mpGrowth: 51, ad: 198, adGrowth: 24, ap: 0, apGrowth: 0,
+    hp: 3500, hpGrowth: 330, mp: 450, mpGrowth: 51, ad: 198, adGrowth: 24, ap: 0, apGrowth: 0,
     atkSpd: 0.96, speed: 211, range: 86, armor: 0.13, armorGrowth: 0.007, mr: 0.08, mrGrowth: 0.006, dashDist: 155, basicType: "phys",
-    passive: { name: "連斬劍意", icon: "⚔️", desc: "施放技能後 4 秒內下次普攻回復 60 + 0.20 AD 生命並使 Q 冷卻 -0.8 秒。" },
+    passive: { name: "連斬劍意", icon: "⚔️", desc: "施放技能後 4 秒內下次普攻回復 55 + 0.17 AD 生命並使 Q 冷卻 -0.7 秒（內建冷卻 2.5 秒）。" },
     skills: {
-      q: { name: "斷空斬",   icon: "🌙", cd: 4.2, mana: 28, aim: "fan", aimRadius: 150,
-           desc: "扇形斬擊附帶目標最大生命 3.5% 物理傷害；命中帶標記目標額外定身 0.5 秒。" },
+      q: { name: "斷空斬",   icon: "🌙", cd: 4.6, mana: 28, aim: "fan", aimRadius: 150,
+           desc: "扇形斬擊附帶目標最大生命 2.6% 物理傷害；命中帶標記目標額外定身 0.5 秒。" },
       w: { name: "震地裂斬", icon: "💥", cd: 8.5, mana: 38, aim: "self", aimRadius: 145,
            desc: "震擊周圍敵人緩速 40%（1.5 秒）並附帶標記，自身獲得護盾（1.8 秒）。" },
       e: { name: "影襲突進", icon: "⚡", cd: 7,   mana: 30, aim: "dash",
            desc: "突進並緩速路徑敵人 25% 且附標記，下次 Q 或普攻傷害 +20%。" },
-      r: { name: "千刃連擊", icon: "🌀", cd: 38,  mana: 85, aim: "self", aimRadius: 190,
-           desc: "0.40 秒前搖後連斬周圍敵人並附帶 6% 最大生命物理傷害，對受控/緩速目標 +20%。" }
+      r: { name: "千刃連擊", icon: "🌀", cd: 44,  mana: 85, aim: "self", aimRadius: 190,
+           desc: "0.40 秒前搖後連斬周圍敵人並附帶 4.5% 最大生命物理傷害，對受控/緩速目標 +15%。" }
     }
   },
   mage: {
     // 任務六十八：秘法師(mage)重做為「莉安格」（永久被動疊 AP、Q 延遲法陣、W 暈眩法球、E 破盾反噬、R 超遠轟炸）
     id: "mage", role: "爆發法師", buildRole: "mage", threatTags: ["ap", "ap_burst"], blueName: "蒼藍莉安格", redName: "緋紅莉安格", icon: "✨",
-    hp: 3240, hpGrowth: 324, mp: 645, mpGrowth: 72, ad: 108, adGrowth: 9, ap: 204, apGrowth: 28,
+    hp: 3400, hpGrowth: 324, mp: 645, mpGrowth: 72, ad: 108, adGrowth: 9, ap: 204, apGrowth: 28,
     atkSpd: 0.85, speed: 204, range: 240, armor: 0.08, armorGrowth: 0.005, mr: 0.07, mrGrowth: 0.005, dashDist: 150, basicType: "phys",
     passive: { name: "秘法蓄積", icon: "✨", desc: "技能命中敵方英雄永久 +3 AP（冷卻 4 秒），擊殺英雄額外 +9 AP。" },
     skills: {
-      q: { name: "星芒衝擊", icon: "✨", cd: 4.5, mana: 40, aim: "area", aimRadius: 75, castRange: 280,
-           desc: "指定區域經 0.40 秒預警後降下星芒，造成 270 + 0.72 AP 魔法傷害。" },
+      q: { name: "星芒衝擊", icon: "✨", cd: 4.5, mana: 40, aim: "area", aimRadius: 75, castRange: 305,
+           desc: "指定區域經 0.34 秒預警後降下星芒，造成 345 + 0.72 AP 魔法傷害。" },
       w: { name: "曜光法球", icon: "🔮", cd: 8.0, mana: 50, aim: "line", aimLength: 340, aimRadius: 60,
            desc: "擲出法球命中或至終點爆開，造成 225 + 0.55 AP 魔法傷害並暈眩 0.90 秒。" },
-      e: { name: "秘能反噬", icon: "🛡️", cd: 11.0, mana: 45, aim: "self", aimRadius: 155,
-           desc: "獲得 255 + 0.55 AP 護盾（3 秒），被擊破時周圍造成 285 + 0.68 AP 法傷並緩速 20%。" },
+      e: { name: "秘能反噬", icon: "🛡️", cd: 9.5, mana: 45, aim: "self", aimRadius: 155,
+           desc: "獲得 315 + 0.55 AP 護盾（3 秒），被擊破時周圍造成 285 + 0.68 AP 法傷並緩速 20%。" },
       r: { name: "終焉天罰", icon: "💥", cd: 42,  mana: 90, aim: "area", aimRadius: 155, castRange: 420,
-           desc: "遠距指定大範圍區域經 0.85 秒預警後轟炸，造成 660 + 1.15 AP 魔法傷害。" }
+           desc: "遠距指定大範圍區域經 0.72 秒預警後轟炸，造成 660 + 1.15 AP 魔法傷害。" }
     }
   },
   tank: {
     // 任務六十七/六十八：守護者(tank)重做為鉤子角「布里克」，Q 312、E 近身暈眩、R 135
     id: "tank", role: "開戰鉤手", buildRole: "tank", threatTags: ["tank"], blueName: "蒼藍布里克", redName: "緋紅布里克", icon: "🪝",
-    hp: 4500, hpGrowth: 414, mp: 495, mpGrowth: 51, ad: 138, adGrowth: 15, ap: 90, apGrowth: 12,
+    hp: 4250, hpGrowth: 385, mp: 495, mpGrowth: 51, ad: 138, adGrowth: 15, ap: 90, apGrowth: 12,
     atkSpd: 0.88, speed: 207, range: 80, armor: 0.17, armorGrowth: 0.008, mr: 0.14, mrGrowth: 0.007, dashDist: 140, basicType: "phys",
-    passive: { name: "能量力場", icon: "⚡", desc: "生命低於 30% 時自動獲得 300 + 18% 最大生命護盾（3.5 秒，冷卻 35 秒）。" },
+    passive: { name: "能量力場", icon: "⚡", desc: "生命低於 30% 時自動獲得 240 + 13% 最大生命護盾（3.5 秒，冷卻 45 秒）。" },
     skills: {
       q: { name: "重力鐵鉤", icon: "🪝", cd: 9.5,  mana: 55, aim: "line", aimLength: 312,
            desc: "發射飛爪拉回第一個敵人，造成 192 + 0.50 AD + 0.42 AP 法傷並暈眩 0.45 秒。" },
       w: { name: "超頻推進", icon: "⚡", cd: 10.5, mana: 35, aim: "self", aimRadius: 110,
-           desc: "2.5 秒內移速 +10% 並獲得 240 + 8% 最大生命護盾。" },
+           desc: "2.5 秒內移速 +10% 並獲得 210 + 6% 最大生命護盾。" },
       e: { name: "震地重擊", icon: "💥", cd: 7.5,  mana: 35, aim: "line", aimLength: 55, aimRadius: 90,
            desc: "0.22 秒蓄力後重擊前方範圍，造成 162 + 0.50 AD 物理傷害並暈眩 0.85 秒。" },
-      r: { name: "磁力漩渦", icon: "🌀", cd: 42,   mana: 85, aim: "fan", aimRadius: 175,
+      r: { name: "磁力漩渦", icon: "🌀", cd: 48,   mana: 85, aim: "fan", aimRadius: 175,
            desc: "獲盾並於 0.45 秒預警後在前方扇形吟唱 1.8 秒，持續法傷、暈眩並牽引敵人。" }
     }
   },
@@ -206,12 +206,12 @@ var ARCHETYPES = {
     atkSpd: 0.88, speed: 204, range: 220, armor: 0.10, armorGrowth: 0.005, mr: 0.10, mrGrowth: 0.005, dashDist: 165, basicType: "phys",
     passive: { name: "皇室庇護", icon: "👑", desc: "技能施加控制或治療/護盾友方時，為自身與最低血友方套 114 + 0.28 AP 護盾並回 12 魔（冷卻 4.5 秒）。" },
     skills: {
-      q: { name: "白蘿蔔", icon: "🤍", cd: 5.0, mana: 35, aim: "line", aimLength: 420,
+      q: { name: "白蘿蔔", icon: "🤍", cd: 4.5, mana: 35, aim: "line", aimLength: 420,
            desc: "投出蘿蔔穿透小兵；命中敵方英雄爆開造成 156 + 0.48 AP 法傷與緩速 30%，友方英雄則獲治療與加速。" },
       w: { name: "碧姬撞撞", icon: "💗", cd: 8.5, mana: 50, aim: "line", aimLength: 165, aimRadius: 90,
            desc: "衝刺撞敵造成 192 + 0.56 AP 魔法傷害，擊退 100 並暈眩 0.65 秒。" },
       e: { name: "奇諾比奧防禦", icon: "🍄", cd: 11.0, mana: 60, aim: "self", aimRadius: 190,
-           desc: "為周圍友方賦予 216 + 0.52 AP 護盾（3 秒），受擊時反使攻擊者中毒 2 秒。" },
+           desc: "為周圍友方賦予 240 + 0.52 AP 護盾（3 秒），受擊時反使攻擊者中毒 2 秒。" },
       r: { name: "碧姬綻放", icon: "🍑", cd: 55.0, mana: 100, aim: "self", aimRadius: 260,
            desc: "吟唱 1 秒後範圍法傷並睡眠 2 秒，生成 3 顆大桃子供友方回復 465 + 0.85 AP 生命。" }
     }
@@ -226,28 +226,28 @@ var ARCHETYPES = {
     atkSpd: 0.92, speed: 206, range: 230, armor: 0.08, armorGrowth: 0.005, mr: 0.08, mrGrowth: 0.005, dashDist: 175, basicType: "phys",
     passive: { name: "能量過載", icon: "🔫", desc: "技能命中敵方英雄獲得強化普攻（冷卻 3.5 秒），額外造成 60 + 0.25 AP 法傷並減 Q 冷卻 0.8 秒。" },
     skills: {
-      q: { name: "蓄能射擊", icon: "🔵", cd: 6.0, mana: 35, aim: "line", aimLength: 440,
-           desc: "按住蓄能 1.25 秒可移動待機，放開發射能量球（滿蓄 558 + 1.02 AP 法傷並微緩速）。" },
+      q: { name: "蓄能射擊", icon: "🔵", cd: 5.6, mana: 35, aim: "line", aimLength: 440,
+           desc: "按住蓄能 0.90 秒可移動待機，放開發射能量球（滿蓄 550 + 0.94 AP 法傷並微緩速）。" },
       w: { name: "變形球炸彈", icon: "💣", cd: 9.0, mana: 45, aim: "line", aimLength: 175, aimRadius: 95,
-           desc: "翻滾 175 並在起點留下炸彈，0.50 秒後造成 246 + 0.46 AP 法傷並緩速 25%（1.2 秒）。" },
-      e: { name: "追蹤導彈", icon: "🚀", cd: 8.0, mana: 50, aim: "line", aimLength: 400,
-           desc: "發射側弧加速追蹤導彈，命中爆開造成 240 + 0.42 AP 魔法傷害。" },
-      r: { name: "零式雷射光線", icon: "⚡", cd: 58.0, mana: 100, aim: "line", aimLength: 440,
-           desc: "獲盾並於霸體狀態發射 2.6 秒穿透雷射（共 13 跳，拖曳轉向上限 0.70 rad/s）。" }
+           desc: "翻滾 175 並在起點留下炸彈，0.35 秒後造成 240 + 0.46 AP 法傷並緩速 25%（1.2 秒）。" },
+      e: { name: "追蹤導彈", icon: "🚀", cd: 6.8, mana: 50, aim: "line", aimLength: 400,
+           desc: "發射側弧加速追蹤導彈，命中爆開造成 250 + 0.44 AP 魔法傷害。" },
+      r: { name: "零式雷射光線", icon: "⚡", cd: 48.0, mana: 100, aim: "line", aimLength: 440,
+           desc: "獲盾並於霸體狀態發射 2.0 秒穿透雷射（共 10 跳，拖曳轉向上限 1.45 rad/s）。" }
     }
   },
   fox: {
     // 任務三十二第九英雄：射手（烈焰橘 #fb923c／星際青 #38bdf8）；
     // Q 三連普攻、W 幻影突進、E 反射罩、R 五段三輪推進轟炸（任務三十五，移除戰機），普攻為物理雷射
     id: "fox", role: "射手", buildRole: "marksman", threatTags: ["crit"], blueName: "蒼藍火狐", redName: "緋紅火狐", icon: "🦊",
-    hp: 3240, hpGrowth: 312, mp: 390, mpGrowth: 36, ad: 189, adGrowth: 24, ap: 0, apGrowth: 0,
+    hp: 3240, hpGrowth: 312, mp: 390, mpGrowth: 36, ad: 177, adGrowth: 24, ap: 0, apGrowth: 0,
     atkSpd: 1.08, speed: 213, range: 220, armor: 0.06, armorGrowth: 0.005, mr: 0.06, mrGrowth: 0.005, dashDist: 185, basicType: "phys",
     passive: { name: "光速連攜", icon: "🦊", desc: "施放技能後 3 秒內下次普攻使 Q/W/E 冷卻各 -0.5 秒並攻速 +30%（冷卻 2 秒）。" },
     skills: {
       q: { name: "雷射三連", icon: "⚡", cd: 4.5, mana: 25, aim: "self", aimRadius: 220,
-           desc: "下次普攻連射 3 發雷射（每發 37%~43% 普攻傷害），期間暴擊率 +28%（打塔 0.65 倍）。" },
+           desc: "下次普攻連射 3 發雷射（每發 37%~43% 普攻傷害），期間暴擊率 +12%~+28%（打塔 0.65 倍）。" },
       w: { name: "火狐幻影", icon: "💨", cd: 8.0, mana: 35, aim: "line", aimLength: 185,
-           desc: "高速幻影突進 185，對路徑敵人造成 138 + 0.44 AD 物理傷害。" },
+           desc: "高速幻影突進 185，對路徑敵人造成 120 + 0.44 AD 物理傷害。" },
       e: { name: "反射罩", icon: "🛡️", cd: 10.5, mana: 40, aim: "self", aimRadius: 90,
            desc: "獲得 180 + 0.58 AD 護盾（2.5 秒），移速 +25%、攻速 +24% 並反傷 6%~10% 魔法傷害。" },
       r: { name: "阿爾溫號五段三輪轟炸", icon: "💥", cd: 50.0, mana: 100, aim: "line", aimLength: 460, aimWidth: 120,

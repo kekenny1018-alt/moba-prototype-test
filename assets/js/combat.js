@@ -220,16 +220,21 @@ function foxBasicHitPassive(source, target) {
    (10+0.43ad)*Q等級倍率（任務三十七微調）、逐發暴擊、普攻附傷與物理吸血照常，
    對建築 0.65 倍（updateProjectiles 判定 foxTriple，不吃普攻拆塔
    1.25 倍）。目標死亡時重新挑選射程內目標，無目標朝原角度直射。 */
-// v1.1-i：火的 Q 三連射期間額外暴擊率（確定性加算，每發仍只呼叫 1 次 nextRand）
-var FOX_TRIPLE_CRIT_BONUS = 0.28;
+// v1.2 任務 10：火狐 Q 額外暴擊率隨等級線性成長（Lv1 +12% / Lv2 +16% / Lv3 +20% / Lv4 +24% / Lv5 +28%）
+var FOX_TRIPLE_CRIT_BASE = 0.12;
+var FOX_TRIPLE_CRIT_STEP = 0.04;
+function foxTripleCritBonus(qRank) {
+  var r = Math.min(5, Math.max(1, qRank || 1));
+  return FOX_TRIPLE_CRIT_BASE + (r - 1) * FOX_TRIPLE_CRIT_STEP;
+}
 function foxFireTripleShot(h) {
   if (!h || h.archetype !== "fox" || !h.alive || !G || (h.foxTripleShots || 0) <= 0)
     return false;
   h.foxTripleShots -= 1;
   var s = heroStats(h);
-  var critRate = Math.min(1, s.crit + FOX_TRIPLE_CRIT_BONUS);
-  var crit = nextRand() < critRate;
   var qRank = Math.max(1, h.foxTripleRank || skillRankOf(h, "q") || 1);
+  var critRate = Math.min(1, s.crit + foxTripleCritBonus(qRank));
+  var crit = nextRand() < critRate;
   var perShotRatio = 0.37 + (qRank - 1) * 0.015;   // 任務六十五：Lv1 37% ~ Lv5 43% 普攻（3發 111%~129%）
   var dmg = basicDamageOf(h) * perShotRatio * (crit ? s.critDmg : 1);
   var target = h.foxTripleTarget;
@@ -381,7 +386,7 @@ function sheikFireNeedle(h, angle, rm, ad, castCounts) {
   return true;
 }
 /* 任務二十八薩姆斯 R 雷射中斷（暈眩/擊退/睡眠/死亡/瞬移；普通傷害不中斷） */
-var SAMUS_BEAM_TURN_RATE = 1.10;   // v1.1-i：薩姆斯 R 雷射最大轉向角速度（約 40°/s），，這邊是我改的，從0.7改成1.1了
+var SAMUS_BEAM_TURN_RATE = 1.45;   // v1.2 任務 8：薩姆斯 R 雷射最大轉向角速度 1.10 -> 1.45 rad/s
 function interruptSamusBeam(h) {
   if (!h || !h.samusBeam) return false;
   h.samusBeam = null;
@@ -889,12 +894,12 @@ function damage(target, amount, source, opts) {
       }
     }
   }
-  // 布里克被動能量力場（任務六十七）：生命 <30% 時（冷卻 35s）自動獲得 100 + 18% maxHp 護盾（3.5s）
+  // 布里克被動能量力場（v1.2 任務 8）：生命 <30% 時（冷卻 45s）自動獲得 240 + 13% maxHp 護盾（3.5s）
   if (target.kind === "hero" && target.alive && target.archetype === "tank" &&
       target.hp > 0 && target.hp / Math.max(1, target.maxHp) < 0.30 &&
       G.time >= (target.tankPassiveCdUntil || 0)) {
-    target.tankPassiveCdUntil = G.time + 35;
-    addShield(target, Math.round(300 + target.maxHp * 0.18), 3.5, target);
+    target.tankPassiveCdUntil = G.time + 45;
+    addShield(target, Math.round(240 + target.maxHp * 0.13), 3.5, target);
     addParticles(target.x, target.y - 12, 18, "#38bdf8", 180, 0.5, 4.5);
   }
   // 塔仇恨：英雄在塔下打敵方英雄，塔轉火
@@ -1896,12 +1901,13 @@ function basicAttack(h, aimAngle, targetMode, opts) {
       }
     });
     G.aoes.push({ kind: "slash", x: h.x, y: h.y, r: reach, angle: a, arc: 2.1, t: 0, dur: 0.2, team: h.team });
-    // 任務十一劍士被動連斬劍意：技能後 4s 內普攻命中消耗，回復 20+0.20ad（healHero 受重傷影響）、Q 冷卻 -0.8s
-    // 任務十七：被動觸發不跳字（移除專屬浮字、回血 silent），僅留粒子回饋
-    if (hitAny && h.archetype === "melee" && G.time < (h.meleePassiveUntil || 0)) {
+    // v1.2 任務 9 劍士被動連斬劍意：內建冷卻 2.5s，回復 55+0.17ad、Q 冷卻 -0.7s
+    if (hitAny && h.archetype === "melee" && G.time < (h.meleePassiveUntil || 0) &&
+        G.time >= (h.meleePassiveCdUntil || 0)) {
       h.meleePassiveUntil = 0;
-      healHero(h, 60 + 0.20 * s.ad, h, { silent: true });
-      h.cds.q = Math.max(0, h.cds.q - 0.8);
+      h.meleePassiveCdUntil = G.time + 2.5;
+      healHero(h, 55 + 0.17 * s.ad, h, { silent: true });
+      h.cds.q = Math.max(0, h.cds.q - 0.7);
       addParticles(h.x, h.y - 10, 12, "#86efac", 160, 0.4, 4);
     }
     // 任務十：重拳命中（單位或建築）才消耗強化；揮空保留至下次普攻（不逾時）
@@ -2291,7 +2297,7 @@ function samusStartCharge(h, aimAngle) {
 function samusReleaseCharge(h, aimAngle) {
   if (!h || !h.samusChargingQ) return false;
   h.samusChargingQ = false;
-  var ratio = clamp(h.samusChargeTime / (h.samusMaxCharge || 1.00), 0, 1);//這裡是我改的，暫時改成1秒
+  var ratio = clamp(h.samusChargeTime / (h.samusMaxCharge || 0.90), 0, 1);
   var angle = (typeof aimAngle === "number" && isFinite(aimAngle)) ? aimAngle
     : (h.samusChargeAngle != null ? h.samusChargeAngle : samusQAim(h).angle);
   h.samusChargeAngle = null; h.samusHoldTime = 0; h.samusFullNotified = false;
@@ -2305,7 +2311,7 @@ function samusReleaseCharge(h, aimAngle) {
   G.projectiles.push({ kind: "samusCharge", team: h.team, source: h, target: null,
     x: mz.x, y: mz.y,
     vx: Math.cos(angle) * 720, vy: Math.sin(angle) * 720, angle: angle,
-    dmg: (174 + 0.38 * s.ap + ratio * (384 + 0.64 * s.ap)) * rm,   // v1.2 任務 6（滿蓄 558+1.02ap）
+    dmg: (180 + 0.36 * s.ap + ratio * (370 + 0.58 * s.ap)) * rm,   // v1.2 任務 9（滿蓄 550+0.94ap）
     radius: 10 + 18 * ratio, ratio: ratio, fullCharge: ratio >= 0.99,
     life: 440 / 720, traveled: 0, maxDist: 440, hitIds: {},   // 任務三十 Q 最遠 440
     color: "#38bdf8", skill: true, dmgType: "magic" });
@@ -2456,11 +2462,11 @@ function castSkill(h, key, aim) {
     // 星芒衝擊（任務六十八/六十九莉安格）：指定圓形 280 / 半徑 75，0.40s 預警後造成 (90 + 0.72 AP)*rm
     var qx = clamp(aim.x, 40, WORLD.w - 40), qy = clamp(aim.y, 40, WORLD.h - 40);
     var qdd = distXY(h.x, h.y, qx, qy);
-    var qMax = def.castRange || 280;
+    var qMax = def.castRange || 305;
     if (qdd > qMax) { qx = h.x + (qx - h.x) / qdd * qMax; qy = h.y + (qy - h.y) / qdd * qMax; }
     h.facing = (qdd > 1) ? Math.atan2(qy - h.y, qx - h.x) : h.facing;
-    G.aoes.push({ kind: "lianggeQ", x: qx, y: qy, r: def.aimRadius || 75, t: 0, dur: 0.40,
-      team: h.team, source: h, dmg: (270 + 0.72 * s.ap) * rm, castId: castId, fired: false });
+    G.aoes.push({ kind: "lianggeQ", x: qx, y: qy, r: def.aimRadius || 75, t: 0, dur: 0.34,
+      team: h.team, source: h, dmg: (345 + 0.72 * s.ap) * rm, castId: castId, fired: false });
     if (h.isPlayer) sfx("cast");
   } else if (key === "q" && arch === "assassin") {
     // 任務六十六/六十七鋼鐵風暴（類犽凝 Q）：0/1 層直線刺擊 150；滿 2 層突進 175 並揮出旋風（最遠 265）擊飛 0.6s
@@ -2510,20 +2516,20 @@ function castSkill(h, key, aim) {
       x: h.x + Math.cos(aim.angle) * 24, y: h.y - 12 + Math.sin(aim.angle) * 24,
       vx: Math.cos(aim.angle) * 780, vy: Math.sin(aim.angle) * 780,
       angle: aim.angle, radius: 22, life: 420 / 780,
-      dmg: (156 + 0.48 * s.ap) * rm, heal: (162 + 0.42 * s.ap) * rm,
+      dmg: (156 + 0.48 * s.ap) * rm, heal: (180 + 0.42 * s.ap) * rm,   // v1.2 任務 10：碧姬 Q 治療基礎 162 -> 180
       pierceMinions: true, hitIds: {}, passiveTriggered: false,
       color: "#ffffff", skill: true, dmgType: "magic" });
     if (h.isPlayer) sfx("cast");
   } else if (key === "q" && arch === "melee") {
     // 斷空斬（任務九）：75+0.78ad；E 連段強化 +20%（消耗）；帶標記目標額外定身 0.5s
     h.facing = aim.angle; h.atkAnim = 0.3; h.atkAnimAngle = aim.angle;
-    var qDmg = (204 + 0.68 * s.ad) * rm;   // v1.2 任務 6：固定傷 ×3.0
+    var qDmg = (195 + 0.64 * s.ad) * rm;   // v1.2 任務 9：回調固定傷與 maxHp%
     if (G.time < (h.comboBoostUntil || 0)) { qDmg *= 1.20; h.comboBoostUntil = 0; }
     enemyUnitsOf(h.team).forEach(function (u) {
       if (dist(h, u) - u.r > 140) return;   // 瞄準 aimRadius 150，實際判定小 10（沿用既有慣例）
       var ad = Math.abs(angDiff(Math.atan2(u.y - h.y, u.x - h.x), aim.angle));
       if (ad > 1.0) return;
-      var qMaxHpExtra = (u.maxHp || 0) * 0.035;
+      var qMaxHpExtra = (u.maxHp || 0) * 0.026;
       if (u.kind === "minion" || u.kind === "monster") qMaxHpExtra = Math.min(360, qMaxHpExtra);
       damage(u, qDmg + qMaxHpExtra, h, { skill: true, dmgType: "phys" });
       if (u.alive && G.time < (u.swordMarkUntil || 0)) {
@@ -2534,15 +2540,16 @@ function castSkill(h, key, aim) {
     G.aoes.push({ kind: "slash", x: h.x, y: h.y, r: 160, angle: aim.angle, arc: 2.0, t: 0, dur: 0.26, team: h.team });
     if (h.isPlayer) sfx("cast");
   } else if (key === "q" && arch === "tank") {
-    // 重力鐵鉤（任務六十七/六十八/七十布里克）：射程 312、速度 640，出鉤至收回期間鎖移動，命中拉回身前＋暈眩 0.45s
+    // 重力鐵鉤（任務六十七/六十八/七十布里克）：射程 312、速度 576（v1.2 任務 10：640 × 0.90），出鉤至收回期間鎖移動，命中拉回身前＋暈眩 0.45s
     h.facing = aim.angle; h.moving = false;
     h.brickHookActive = true;
     var hCos = Math.cos(aim.angle), hSin = Math.sin(aim.angle);
+    var hookSpeed = 576;   // v1.2 任務 10：布里克 Q 鉤速 640 × 0.90 = 576
     G.projectiles.push({ kind: "brickHook", team: h.team, source: h, target: null,
       x: h.x + hCos * 22, y: h.y - 8 + hSin * 22,
-      vx: hCos * 640, vy: hSin * 640, angle: aim.angle,
+      vx: hCos * hookSpeed, vy: hSin * hookSpeed, speed: hookSpeed, angle: aim.angle,
       ox: h.x, oy: h.y, maxDist: def.aimLength || 312, traveled: 0,
-      radius: 18, life: (def.aimLength || 312) / 640 + 0.05,
+      radius: 18, life: (def.aimLength || 312) / hookSpeed + 0.05,
       dmg: (192 + 0.50 * s.ad + 0.42 * s.ap) * rm, state: "out", hooked: null,
       pullSpeed: 1050, color: "#facc15", skill: true, dmgType: "magic" });
     addParticles(h.x + hCos * 22, h.y - 8 + hSin * 22, 10, "#fde047", 150, 0.3, 4);
@@ -2564,7 +2571,7 @@ function castSkill(h, key, aim) {
     h.speedBuffFactor = Math.max(
       G.time < (h.speedBuffUntil || 0) ? (h.speedBuffFactor || 0) : 0, 0.10);
     h.speedBuffUntil = G.time + 2.5;
-    addShield(h, Math.round((240 + h.maxHp * 0.08) * rm), 2.5, h);
+    addShield(h, Math.round((210 + h.maxHp * 0.06) * rm), 2.5, h);
     addParticles(h.x, h.y - 8, 22, "#38bdf8", 200, 0.5, 4.5);
     G.aoes.push({ kind: "ring", x: h.x, y: h.y, r: def.aimRadius || 110, t: 0, dur: 0.38, team: h.team, source: h, selfBuff: true });
     if (h.isPlayer) sfx("cast");
@@ -2621,7 +2628,7 @@ function castSkill(h, key, aim) {
     // updateAoes 結算爆炸＋25% 緩速 1.2s、命中英雄觸發被動）
     h.facing = aim.angle;
     G.aoes.push({ kind: "samusBomb", x: h.x, y: h.y, r: 95, t: 0, dur: 0.35,   // 任務三十引信 0.75->0.50，，這裡是我改的，改成0.35秒了
-      team: h.team, source: h, dmg: (246 + 0.46 * s.ap) * rm, fired: false });   // v1.2 任務 6：固定傷 ×3.0
+      team: h.team, source: h, dmg: (240 + 0.46 * s.ap) * rm, fired: false });   // v1.2 任務 9
     h.dashTime = 0.22; h.dashVx = Math.cos(aim.angle) * (175 / 0.22);
     h.dashVy = Math.sin(aim.angle) * (175 / 0.22);
     h.dashHitDone = false; h.dashAfterimageT = 0; h.dashAfterimageCount = 0;
@@ -2676,7 +2683,7 @@ function castSkill(h, key, aim) {
     if (h.isPlayer) sfx("cast");
   } else if (key === "e" && arch === "mage") {
     // 秘能反噬（任務六十八莉安格）：0s 硬直獲得護盾 (85+0.55AP)*rm 3s，破盾於周圍 155 爆發 (95+0.68AP)*rm＋20% 緩速 1.2s
-    addShield(h, Math.round((255 + 0.55 * s.ap) * rm), 3.0, h);
+    addShield(h, Math.round((315 + 0.55 * s.ap) * rm), 3.0, h);
     h.mageEShieldUntil = G.time + 3.0;
     h.mageEBacklashDmg = (285 + 0.68 * s.ap) * rm;
     h.mageECastId = castId;
@@ -2708,7 +2715,7 @@ function castSkill(h, key, aim) {
     if (h.isPlayer) sfx("cast");
   } else if (key === "e" && arch === "peach") {
     // 奇諾比奧防禦（任務二十六）：自身+190 內友英雄/小兵護盾 3s＋中毒反傷標記
-    var toadShield = (216 + 0.52 * s.ap) * rm;   // v1.2 任務 6：固定護盾/毒傷 ×3.0
+    var toadShield = (240 + 0.52 * s.ap) * rm;   // v1.2 任務 10：碧姬 E 護盾基礎 216 -> 240
     var toadDps = (48 + 0.22 * s.ap) * rm;
     var toadTargets = [h].concat(G.heroes.filter(function (o) {
       return o !== h && o.alive && o.team === h.team && dist(h, o) <= 190;
@@ -2743,7 +2750,7 @@ function castSkill(h, key, aim) {
       lockTarget: null, side: missileSide, aimAngle: aim.angle, launchAngle: launchAngle,
       x: missileX, y: missileY,
       vx: Math.cos(launchAngle) * 300, vy: Math.sin(launchAngle) * 300,
-      angle: launchAngle, speed: 300, age: 0, dmg: (240 + 0.42 * s.ap) * rm,   // v1.2 任務 6：固定傷 ×3.0
+      angle: launchAngle, speed: 300, age: 0, dmg: (250 + 0.44 * s.ap) * rm,   // v1.2 任務 9
       radius: 10, life: 1.8, traveled: 0, maxDist: 460, trail: [{ x: missileX, y: missileY }],
       color: "#fb923c", skill: true, dmgType: "magic" });   // 任務二十九 E 傷害上調
     addParticles(missileX, missileY, 14, "#fb923c", 170, 0.4, 4);
@@ -2808,7 +2815,7 @@ function castSkill(h, key, aim) {
     var d2 = distXY(h.x, h.y, tx2, ty2);
     if (d2 > def.castRange) { tx2 = h.x + (tx2 - h.x) / d2 * def.castRange; ty2 = h.y + (ty2 - h.y) / d2 * def.castRange; }
     h.facing = Math.atan2(ty2 - h.y, tx2 - h.x);
-    G.aoes.push({ kind: "meteor", x: tx2, y: ty2, r: def.aimRadius || 155, t: 0, dur: 0.85, team: h.team,
+    G.aoes.push({ kind: "meteor", x: tx2, y: ty2, r: def.aimRadius || 155, t: 0, dur: 0.72, team: h.team,
       source: h, dmg: (660 + 1.15 * s.ap) * rm, castId: castId, fired: false,
       dmgType: "magic", icon: "💥" });
     if (h.isPlayer) sfx("cast");
@@ -2821,7 +2828,7 @@ function castSkill(h, key, aim) {
   } else if (key === "r" && arch === "tank") {
     // 磁力漩渦（任務六十七/六十八/六十九布里克）：0.45s 起手前搖預警 + 1.8s 吟唱（60° 扇形、半徑 175），每 0.3s 法傷＋壓制＋牽引
     h.facing = aim.angle; h.moving = false; h.dashTime = 0;
-    addShield(h, Math.round((300 + h.maxHp * 0.08) * rm), 2.85, h);
+    addShield(h, Math.round((240 + h.maxHp * 0.06) * rm), 2.85, h);
     h.brickRChannel = { t: 0, windupDur: 0.45, dur: 2.25, tickT: 0, ticks: 0, angle: aim.angle,
       r: def.aimRadius || 175, halfArc: Math.PI / 6, rm: rm, ap: s.ap, ad: s.ad };
     addParticles(h.x, h.y - 8, 24, "#38bdf8", 240, 0.55, 5);
@@ -2862,7 +2869,7 @@ function castSkill(h, key, aim) {
     // targetAngle 由玩家按住 R 拖曳（ui）或 AI 追蹤更新，實際 angle 以
     // SAMUS_BEAM_TURN_RATE (0.70 rad/s) 上限轉向；暈眩/擊退/睡眠/死亡/瞬移中斷，普通傷害不中斷
     h.facing = aim.angle; h.moving = false; h.dashTime = 0;
-    h.samusBeam = { active: true, t: 0, dur: 2.6, tickT: 0, ticks: 0,
+    h.samusBeam = { active: true, t: 0, dur: 2.0, tickT: 0, ticks: 0,
       angle: aim.angle, targetAngle: aim.angle, len: 440, halfW: 40,
       turnRate: SAMUS_BEAM_TURN_RATE,
       rm: rm, ap: s.ap };
@@ -3190,7 +3197,7 @@ function updateProjectiles(dt) {
           if (!cu._samusUid) cu._samusUid = ++samusUidSeq;
           if (p.hitIds[cu._samusUid]) continue;
           p.hitIds[cu._samusUid] = true;
-          damage(cu, p.dmg * 0.6, p.source, { skill: true, dmgType: "magic" });
+          damage(cu, p.dmg * 0.8, p.source, { skill: true, dmgType: "magic" });
           addParticles(cu.x, cu.y - 10, 7, "#38bdf8", 150, 0.35, 4);
         } else {
           damage(cu, p.dmg, p.source, { skill: true, dmgType: "magic" });
@@ -3271,7 +3278,7 @@ function updateProjectiles(dt) {
       if (!p.source || !p.source.alive) { dead = true; }
       else if (p.state === "out") {
         p.x += p.vx * dt; p.y += p.vy * dt;
-        p.traveled = (p.traveled || 0) + 640 * dt;
+        p.traveled = (p.traveled || 0) + (p.speed || 576) * dt;
         var hookUnits = enemyUnitsOf(p.team);
         var hitU = null, hitD = 1e9;
         for (var hi = 0; hi < hookUnits.length; hi++) {
@@ -3836,9 +3843,9 @@ function updateHeroCommon(h, dt) {
         enemyUnitsOf(h.team).forEach(function (u) {
           if (dist(h, u) <= mw.radius + u.r * 0.5) {
             var controlled = G.time < (u.slowUntil || 0) || isStunned(u);
-            var rMaxHpExtra = (u.maxHp || 0) * 0.06;
+            var rMaxHpExtra = (u.maxHp || 0) * 0.045;
             if (u.kind === "minion" || u.kind === "monster") rMaxHpExtra = Math.min(660, rMaxHpExtra);
-            damage(u, (controlled ? rDmg * 1.20 : rDmg) + rMaxHpExtra, h, { skill: true, isUlt: true, dmgType: "phys" });
+            damage(u, (controlled ? rDmg * 1.15 : rDmg) + rMaxHpExtra, h, { skill: true, isUlt: true, dmgType: "phys" });
           }
         });
         G.aoes.push({ kind: "whirl", x: h.x, y: h.y, r: mw.radius, t: 0, dur: 0.65, team: h.team, follow: h });
@@ -3849,10 +3856,10 @@ function updateHeroCommon(h, dt) {
     }
   }
   if (h.samusChargingQ) {
-    h.samusChargeTime = Math.min(h.samusMaxCharge || 1.25, h.samusChargeTime + dt);
+    h.samusChargeTime = Math.min(h.samusMaxCharge || 0.90, h.samusChargeTime + dt);
     h.samusHoldTime = (h.samusHoldTime || 0) + dt;
     if (h.samusChargeAngle != null) h.facing = h.samusChargeAngle;
-    if (h.samusChargeTime >= (h.samusMaxCharge || 1.25) && !h.samusFullNotified) {
+    if (h.samusChargeTime >= (h.samusMaxCharge || 0.90) && !h.samusFullNotified) {
       h.samusFullNotified = true;
       beep(1180, 0.2, "triangle", 0.08, 1560);
       addParticles(h.x, h.y - 12, LOW_FX ? 10 : 22, "#38bdf8", 230, 0.5, 5);
@@ -3872,10 +3879,10 @@ function updateHeroCommon(h, dt) {
       beam.angle += beamTurn;
       h.facing = beam.angle;
       beam.tickT -= dt;
-      while (beam.tickT <= 0 && beam.ticks < 13) {
+      while (beam.tickT <= 0 && beam.ticks < 10) {
         beam.tickT += 0.2;
         beam.ticks++;
-        var beamDmg = (81 + 0.125 * beam.ap) * beam.rm;   // v1.2 任務 6：固定傷 ×3.0
+        var beamDmg = (98 + 0.15 * beam.ap) * beam.rm;   // v1.2 任務 9：2.0s 10 跳
         var bCos = Math.cos(beam.angle), bSin = Math.sin(beam.angle);
         var beamHitHero = false;
         enemyUnitsOf(h.team).forEach(function (u) {
@@ -4144,7 +4151,7 @@ function updateHeroCommon(h, dt) {
           if (isKongFlying(u) || h.dashHitSet.indexOf(u) >= 0) return;
           if (dist(h, u) <= 34 + u.r * 0.5) {
             h.dashHitSet.push(u);
-            damage(u, (138 + 0.44 * foxDash.ad) * foxDash.rm, h,   // v1.2 任務 6：固定傷 ×3.0
+            damage(u, (120 + 0.44 * foxDash.ad) * foxDash.rm, h,   // v1.2 任務 9：輕砍前期固定傷
               { skill: true, dmgType: "phys" });
             addParticles(u.x, u.y - 10, 10, "#38bdf8", 190, 0.4, 4.5);
             addParticles(u.x, u.y - 10, 6, "#fb923c", 140, 0.35, 3.5);
